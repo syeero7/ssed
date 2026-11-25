@@ -3,30 +3,37 @@ const posix = std.posix;
 const ascii = std.ascii;
 const Io = std.Io;
 
+const escape_seq_prefix = "\x1b[";
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
 
     const stdin = Io.File.stdin();
     defer stdin.close(io);
 
+    const stdout = Io.File.stdout();
+    defer stdout.close(io);
+
     const raw_mode = try RawMode.init();
     defer raw_mode.deinit();
 
-    var buffer: [1024]u8 = undefined;
-    var stdin_reader = stdin.reader(io, &buffer);
+    var stdin_buffer: [1024]u8 = undefined;
+    var stdin_reader = stdin.reader(io, &stdin_buffer);
     const reader = &stdin_reader.interface;
 
+    var stdout_buffer: [1024]u8 = undefined;
+    var stdout_writer = stdout.writer(io, &stdout_buffer);
+    const writer = &stdout_writer.interface;
+
     while (true) {
+        try writer.writeAll(escape_seq_prefix ++ "2J");
+        try writer.writeAll(escape_seq_prefix ++ "H");
+        try writer.flush();
+
         const byte = reader.takeByte() catch |err| switch (err) {
             error.EndOfStream => continue,
             else => return err,
         };
-
-        if (ascii.isControl(byte)) {
-            std.debug.print("control: {d}\r\n", .{byte});
-        } else {
-            std.debug.print("{d} '{c}'\r\n", .{ byte, byte });
-        }
 
         if (byte == ctrlKey('q')) break;
     }
