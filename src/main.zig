@@ -44,8 +44,13 @@ const RawMode = struct {
 
         raw.iflag.IXON = false;
         raw.iflag.ICRNL = false;
+        raw.iflag.BRKINT = false;
+        raw.iflag.INPCK = false;
+        raw.iflag.ISTRIP = false;
 
         raw.oflag.OPOST = false;
+
+        raw.cflag.CSIZE = .CS8;
 
         try posix.tcsetattr(posix.STDIN_FILENO, .FLUSH, raw);
         return .{ .termios = termios };
