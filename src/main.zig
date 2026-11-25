@@ -9,6 +9,9 @@ pub fn main(init: std.process.Init) !void {
     const stdin = Io.File.stdin();
     defer stdin.close(io);
 
+    const raw_mode = try RawMode.init();
+    defer raw_mode.deinit();
+
     var buffer: [1024]u8 = undefined;
     var stdin_reader = stdin.reader(io, &buffer);
     const reader = &stdin_reader.interface;
@@ -26,3 +29,23 @@ pub fn main(init: std.process.Init) !void {
         else => return err,
     }
 }
+
+const RawMode = struct {
+    termios: posix.termios,
+
+    pub fn init() !@This() {
+        const termios = try posix.tcgetattr(posix.STDIN_FILENO);
+        var raw = termios;
+        raw.lflag.ECHO = false;
+        raw.lflag.ICANON = false;
+        try posix.tcsetattr(posix.STDIN_FILENO, .FLUSH, raw);
+        return .{ .termios = termios };
+    }
+
+    pub fn deinit(self: @This()) void {
+        posix.tcsetattr(posix.STDIN_FILENO, .FLUSH, self.termios) catch |err| {
+            std.debug.print("raw mode deinit err: {any}\n", .{err});
+            return;
+        };
+    }
+};
