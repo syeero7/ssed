@@ -1,4 +1,5 @@
 const std = @import("std");
+const mem = std.mem;
 const posix = std.posix;
 const ascii = std.ascii;
 const Io = std.Io;
@@ -25,8 +26,21 @@ pub fn main(init: std.process.Init) !void {
     var stdout_writer = stdout.writer(io, &stdout_buffer);
     const writer = &stdout_writer.interface;
 
+    const window_size = try getWindowSize(writer, reader);
+
+    defer {
+        writer.writeAll(escape_seq_prefix ++ "2J") catch {};
+        writer.writeAll(escape_seq_prefix ++ "H") catch {};
+        writer.flush() catch {};
+    }
+
     while (true) {
-        try writer.writeAll(escape_seq_prefix ++ "2J");
+        try writer.writeAll(escape_seq_prefix ++ "2J"); // clear the screen
+        try writer.writeAll(escape_seq_prefix ++ "H"); // reposition the cursor at top left corner. equivalent to \x1b[1;1H;
+        for (0..window_size.row) |i| {
+            try writer.writeByte('~');
+            if (i < window_size.row - 1) try writer.writeAll("\r\n");
+        }
         try writer.writeAll(escape_seq_prefix ++ "H");
         try writer.flush();
 
@@ -41,6 +55,31 @@ pub fn main(init: std.process.Init) !void {
 
 fn ctrlKey(byte: u8) u8 {
     return byte & ascii.control_code.us;
+}
+
+fn getWindowSize(writer: *Io.Writer, reader: *Io.Reader) !posix.winsize {
+    var window_size: posix.winsize = undefined;
+    const err = posix.system.ioctl(posix.STDOUT_FILENO, posix.T.IOCGWINSZ, @intFromPtr(&window_size));
+    if (err != -1 and window_size.col > 0) return window_size;
+
+    const size = try getCursorPosition(writer, reader);
+    window_size.row = size.row;
+    window_size.col = size.col;
+    return window_size;
+}
+
+fn getCursorPosition(writer: *Io.Writer, reader: *Io.Reader) !struct { row: u16, col: u16 } {
+    try writer.writeAll(escape_seq_prefix ++ "999C" ++ escape_seq_prefix ++ "999B"); // move cursor right 999 then cursor down 999
+    try writer.writeAll(escape_seq_prefix ++ "6n"); // report active cursor position
+    try writer.flush();
+
+    const sequence = try reader.takeDelimiterExclusive('R');
+    const sequence_rest = mem.cutPrefix(u8, sequence, escape_seq_prefix) orelse return error.EscSeqPrefixNotFound;
+    const row_str, const col_str = mem.cutScalar(u8, sequence_rest, ';') orelse return error.RowColSepatatorNotFound;
+
+    const row = try std.fmt.parseInt(u16, row_str, 10);
+    const col = try std.fmt.parseInt(u16, col_str, 10);
+    return .{ .row = row, .col = col };
 }
 
 const RawMode = struct {
