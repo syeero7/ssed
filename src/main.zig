@@ -16,17 +16,20 @@ pub fn main(init: std.process.Init) !void {
     var stdin_reader = stdin.reader(io, &buffer);
     const reader = &stdin_reader.interface;
 
-    while (reader.takeByte()) |char| {
-        if (char == 'q') break;
-        if (ascii.isControl(char)) {
-            std.debug.print("{d}\r\n", .{char});
+    while (true) {
+        const byte = reader.takeByte() catch |err| switch (err) {
+            error.EndOfStream => return,
+            else => return err,
+        };
+
+        if (ascii.isControl(byte)) {
+            std.debug.print("{d}\r\n", .{byte});
             continue;
         }
 
-        std.debug.print("{d} '{c}'\r\n", .{ char, char });
-    } else |err| switch (err) {
-        error.EndOfStream => return,
-        else => return err,
+        std.debug.print("{d} '{c}'\r\n", .{ byte, byte });
+
+        if (byte == 'q') break;
     }
 }
 
@@ -47,6 +50,9 @@ const RawMode = struct {
 
         raw.oflag.OPOST = false;
         raw.cflag.CSIZE = .CS8;
+
+        raw.cc[@as(usize, @intCast(@backingInt(posix.V.MIN)))] = 0;
+        raw.cc[@as(usize, @intCast(@backingInt(posix.V.TIME)))] = 1;
 
         try posix.tcsetattr(posix.STDIN_FILENO, .FLUSH, raw);
         return .{ .termios = termios };
