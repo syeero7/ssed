@@ -35,6 +35,7 @@ pub fn main(init: std.process.Init) !void {
     }
 
     while (true) {
+        try writer.writeAll(escape_seq_prefix ++ "?25l"); // hide cursor
         try writer.writeAll(escape_seq_prefix ++ "2J"); // clear the screen
         try writer.writeAll(escape_seq_prefix ++ "H"); // reposition the cursor at top left corner. equivalent to \x1b[1;1H;
         for (0..window_size.row) |i| {
@@ -42,6 +43,7 @@ pub fn main(init: std.process.Init) !void {
             if (i < window_size.row - 1) try writer.writeAll("\r\n");
         }
         try writer.writeAll(escape_seq_prefix ++ "H");
+        try writer.writeAll(escape_seq_prefix ++ "?25h"); // show cursor
         try writer.flush();
 
         const byte = reader.takeByte() catch |err| switch (err) {
