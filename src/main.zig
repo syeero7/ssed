@@ -5,6 +5,7 @@ const ascii = std.ascii;
 const Io = std.Io;
 
 const escape_seq_prefix = "\x1b[";
+const editor_version = "0.0.1"; // TODO: get version from build.zig.zon
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
@@ -29,19 +30,31 @@ pub fn main(init: std.process.Init) !void {
     const window_size = try getWindowSize(writer, reader);
 
     defer {
-        writer.writeAll(escape_seq_prefix ++ "2J") catch {};
+        writer.writeAll(escape_seq_prefix ++ "2J") catch {}; // clear the screen
         writer.writeAll(escape_seq_prefix ++ "H") catch {};
         writer.flush() catch {};
     }
 
     while (true) {
         try writer.writeAll(escape_seq_prefix ++ "?25l"); // hide cursor
-        try writer.writeAll(escape_seq_prefix ++ "2J"); // clear the screen
         try writer.writeAll(escape_seq_prefix ++ "H"); // reposition the cursor at top left corner. equivalent to \x1b[1;1H;
+
         for (0..window_size.row) |i| {
             try writer.writeByte('~');
+
+            if (i == window_size.row / 2) {
+                const welcome_msg_fmt = "SSED -- version {s}\r\n";
+                const padding = (window_size.col - ((welcome_msg_fmt.len - 5) + editor_version.len)) / 2;
+
+                for (0..padding - 1) |_| try writer.writeByte(' ');
+                try writer.print(welcome_msg_fmt, .{editor_version});
+                continue;
+            }
+
+            try writer.writeAll(escape_seq_prefix ++ "K"); // clear line from active cursor position to end of the line
             if (i < window_size.row - 1) try writer.writeAll("\r\n");
         }
+
         try writer.writeAll(escape_seq_prefix ++ "H");
         try writer.writeAll(escape_seq_prefix ++ "?25h"); // show cursor
         try writer.flush();
