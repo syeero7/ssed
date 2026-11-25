@@ -37,19 +37,15 @@ const RawMode = struct {
         const termios = try posix.tcgetattr(posix.STDIN_FILENO);
         var raw = termios;
 
-        raw.lflag.ECHO = false;
-        raw.lflag.ICANON = false;
-        raw.lflag.ISIG = false;
-        raw.lflag.IEXTEN = false;
+        inline for ([_][]const u8{ "ECHO", "ICANON", "ISIG", "IEXTEN" }) |flag| {
+            @field(raw.lflag, flag) = false;
+        }
 
-        raw.iflag.IXON = false;
-        raw.iflag.ICRNL = false;
-        raw.iflag.BRKINT = false;
-        raw.iflag.INPCK = false;
-        raw.iflag.ISTRIP = false;
+        inline for ([_][]const u8{ "IXON", "ICRNL", "BRKINT", "INPCK", "ISTRIP" }) |flag| {
+            @field(raw.iflag, flag) = false;
+        }
 
         raw.oflag.OPOST = false;
-
         raw.cflag.CSIZE = .CS8;
 
         try posix.tcsetattr(posix.STDIN_FILENO, .FLUSH, raw);
