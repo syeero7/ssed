@@ -1,0 +1,13 @@
+.{
+    .name = .ssed,
+    .version = "0.0.0",
+    .fingerprint = 0x5c2c3cc4d5adfe4d, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.17.1",
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "LICENSE",
+        "README.md",
+    },
+}
