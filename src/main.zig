@@ -39,7 +39,10 @@ const RawMode = struct {
         raw.lflag.ECHO = false;
         raw.lflag.ICANON = false;
         raw.lflag.ISIG = false;
+        raw.lflag.IEXTEN = false;
         raw.iflag.IXON = false;
+        raw.iflag.ICRNL = false;
+
         try posix.tcsetattr(posix.STDIN_FILENO, .FLUSH, raw);
         return .{ .termios = termios };
     }
