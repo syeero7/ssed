@@ -18,19 +18,22 @@ pub fn main(init: std.process.Init) !void {
 
     while (true) {
         const byte = reader.takeByte() catch |err| switch (err) {
-            error.EndOfStream => return,
+            error.EndOfStream => continue,
             else => return err,
         };
 
         if (ascii.isControl(byte)) {
-            std.debug.print("{d}\r\n", .{byte});
-            continue;
+            std.debug.print("control: {d}\r\n", .{byte});
+        } else {
+            std.debug.print("{d} '{c}'\r\n", .{ byte, byte });
         }
 
-        std.debug.print("{d} '{c}'\r\n", .{ byte, byte });
-
-        if (byte == 'q') break;
+        if (byte == ctrlKey('q')) break;
     }
+}
+
+fn ctrlKey(byte: u8) u8 {
+    return byte & ascii.control_code.us;
 }
 
 const RawMode = struct {
