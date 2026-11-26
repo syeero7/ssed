@@ -61,8 +61,8 @@ pub fn main(init: std.process.Init) !void {
         try writer.writeAll(escape_seq_prefix ++ "?25h"); // show cursor
         try writer.flush();
 
-        const byte = reader.takeByte() catch |err| switch (err) {
-            error.EndOfStream => continue,
+        const byte = readKey(reader) catch |err| switch (err) {
+            error.Contiune => continue,
             else => return err,
         };
 
@@ -75,6 +75,28 @@ pub fn main(init: std.process.Init) !void {
             else => {},
         }
     }
+}
+
+fn readKey(reader: *Io.Reader) !u8 {
+    const byte = reader.takeByte() catch |err| switch (err) {
+        error.EndOfStream => return error.Contiune,
+        else => return err,
+    };
+
+    if (byte != ascii.control_code.esc) return byte;
+    var sequence_buf: [3]u8 = undefined;
+    sequence_buf[0] = reader.takeByte() catch return ascii.control_code.esc;
+    sequence_buf[1] = reader.takeByte() catch return ascii.control_code.esc;
+
+    if (sequence_buf[0] == '[') switch (sequence_buf[1]) {
+        'A' => return 'w',
+        'B' => return 's',
+        'C' => return 'd',
+        'D' => return 'a',
+        else => {},
+    };
+
+    return ascii.control_code.esc;
 }
 
 fn ctrlKey(byte: u8) u8 {
