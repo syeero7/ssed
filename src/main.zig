@@ -7,6 +7,25 @@ const Io = std.Io;
 const escape_seq_prefix = "\x1b[";
 const editor_version = "0.0.1"; // TODO: get version from build.zig.zon
 
+const Key = union(enum) {
+    const Control = enum {
+        page_down,
+        page_up,
+        home,
+        end,
+        delete,
+        backspace,
+        escape,
+        arrow_up,
+        arrow_down,
+        arrow_left,
+        arrow_right,
+    };
+
+    byte: u8,
+    control: Control,
+};
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
 
@@ -61,42 +80,84 @@ pub fn main(init: std.process.Init) !void {
         try writer.writeAll(escape_seq_prefix ++ "?25h"); // show cursor
         try writer.flush();
 
-        const byte = readKey(reader) catch |err| switch (err) {
-            error.Contiune => continue,
+        const key = readKey(reader) catch |err| switch (err) {
+            error.EndOfStream => continue,
             else => return err,
         };
 
-        if (byte == ctrlKey('q')) break;
-        switch (byte) {
-            'a', 'h' => cursor.x -= if (cursor.x == 0) 0 else 1,
-            's', 'j' => cursor.y = @min(cursor.y + 1, window_size.row - 1),
-            'w', 'k' => cursor.y -= if (cursor.y == 0) 0 else 1,
-            'd', 'l' => cursor.x = @min(cursor.x + 1, window_size.col), // NOTE: cursor wont reach the end of the screen if window_size.col - 1 were used.
-            else => {},
+        sw: switch (key) {
+            .byte => |byte| {
+                if (byte == ctrlKey('q')) break;
+                switch (byte) {
+                    'a', 'h' => cursor.x -= if (cursor.x == 0) 0 else 1,
+                    's', 'j' => cursor.y = @min(cursor.y + 1, window_size.row - 1),
+                    'w', 'k' => cursor.y -= if (cursor.y == 0) 0 else 1,
+                    'd', 'l' => cursor.x = @min(cursor.x + 1, window_size.col - 1),
+                    else => {},
+                }
+            },
+            .control => |control| switch (control) {
+                .arrow_left => continue :sw .{ .byte = 'a' },
+                .arrow_down => continue :sw .{ .byte = 's' },
+                .arrow_up => continue :sw .{ .byte = 'w' },
+                .arrow_right => continue :sw .{ .byte = 'd' },
+                .page_up, .page_down => {
+                    var rows = window_size.row;
+                    while (rows > 0) : (rows -= 1) {
+                        if (control == .page_up) {
+                            cursor.y -= if (cursor.y == 0) 0 else 1;
+                        } else {
+                            cursor.y = @min(cursor.y + 1, window_size.row - 1);
+                        }
+                    }
+                },
+                .home => cursor.x = 0,
+                .end => cursor.x = window_size.col - 1,
+                else => {},
+            },
         }
     }
 }
 
-fn readKey(reader: *Io.Reader) !u8 {
-    const byte = reader.takeByte() catch |err| switch (err) {
-        error.EndOfStream => return error.Contiune,
-        else => return err,
-    };
-
-    if (byte != ascii.control_code.esc) return byte;
+fn readKey(reader: *Io.Reader) !Key {
+    const byte = try reader.takeByte();
+    if (byte != ascii.control_code.esc) return .{ .byte = byte };
     var sequence_buf: [3]u8 = undefined;
-    sequence_buf[0] = reader.takeByte() catch return ascii.control_code.esc;
-    sequence_buf[1] = reader.takeByte() catch return ascii.control_code.esc;
+    sequence_buf[0] = reader.takeByte() catch return .{ .control = .escape };
+    sequence_buf[1] = reader.takeByte() catch return .{ .control = .escape };
 
-    if (sequence_buf[0] == '[') switch (sequence_buf[1]) {
-        'A' => return 'w',
-        'B' => return 's',
-        'C' => return 'd',
-        'D' => return 'a',
+    if (sequence_buf[0] == 'O') switch (sequence_buf[1]) {
+        'H' => return .{ .control = .home },
+        'F' => return .{ .control = .end },
         else => {},
     };
 
-    return ascii.control_code.esc;
+    if (sequence_buf[0] != '[') return .{ .control = .escape };
+    if (sequence_buf[1] >= '0' and sequence_buf[1] <= '9') {
+        sequence_buf[2] = reader.takeByte() catch return .{ .control = .escape };
+        if (sequence_buf[2] == '~') switch (sequence_buf[1]) {
+            '5' => return .{ .control = .page_up },
+            '6' => return .{ .control = .page_down },
+            '3' => return .{ .control = .delete },
+            '1', '7' => return .{ .control = .home },
+            '4', '8' => return .{ .control = .end },
+            else => {},
+        };
+
+        return .{ .control = .escape };
+    }
+
+    switch (sequence_buf[1]) {
+        'A' => return .{ .control = .arrow_up },
+        'B' => return .{ .control = .arrow_down },
+        'C' => return .{ .control = .arrow_right },
+        'D' => return .{ .control = .arrow_left },
+        'H' => return .{ .control = .home },
+        'F' => return .{ .control = .end },
+        else => {},
+    }
+
+    return .{ .control = .escape };
 }
 
 fn ctrlKey(byte: u8) u8 {
