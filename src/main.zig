@@ -28,6 +28,7 @@ pub fn main(init: std.process.Init) !void {
     const writer = &stdout_writer.interface;
 
     const window_size = try getWindowSize(writer, reader);
+    var cursor: struct { x: u16, y: u16 } = .{ .x = 0, .y = 0 };
 
     defer {
         writer.writeAll(escape_seq_prefix ++ "2J") catch {}; // clear the screen
@@ -55,7 +56,8 @@ pub fn main(init: std.process.Init) !void {
             if (i < window_size.row - 1) try writer.writeAll("\r\n");
         }
 
-        try writer.writeAll(escape_seq_prefix ++ "H");
+        var cursor_buf: [24]u8 = undefined;
+        try writer.writeAll(try mem.print(&cursor_buf, escape_seq_prefix ++ "{d};{d}H", .{ cursor.y + 1, cursor.x + 1 }));
         try writer.writeAll(escape_seq_prefix ++ "?25h"); // show cursor
         try writer.flush();
 
@@ -65,6 +67,13 @@ pub fn main(init: std.process.Init) !void {
         };
 
         if (byte == ctrlKey('q')) break;
+        switch (byte) {
+            'a', 'h' => cursor.x -= if (cursor.x == 0) 0 else 1,
+            's', 'j' => cursor.y = @min(cursor.y + 1, window_size.row - 1),
+            'w', 'k' => cursor.y -= if (cursor.y == 0) 0 else 1,
+            'd', 'l' => cursor.x = @min(cursor.x + 1, window_size.col), // NOTE: cursor wont reach the end of the screen if window_size.col - 1 were used.
+            else => {},
+        }
     }
 }
 
