@@ -28,6 +28,7 @@ const Key = union(enum) {
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
+    const gpa = init.gpa;
 
     const stdin = Io.File.stdin();
     defer stdin.close(io);
@@ -37,6 +38,16 @@ pub fn main(init: std.process.Init) !void {
 
     const raw_mode = try RawMode.init();
     defer raw_mode.deinit();
+
+    const file: ?Io.File = blk: {
+        var iterator = init.minimal.args.iterate();
+        defer iterator.deinit();
+
+        if (!iterator.skip()) break :blk null;
+        const path = iterator.next() orelse break :blk null;
+        break :blk try Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false });
+    };
+    defer if (file) |f| f.close(io);
 
     var stdin_buffer: [1024]u8 = undefined;
     var stdin_reader = stdin.reader(io, &stdin_buffer);
@@ -55,20 +66,69 @@ pub fn main(init: std.process.Init) !void {
         writer.flush() catch {};
     }
 
+    var editor_rows: [][]const u8 = undefined;
+    defer if (file != null) gpa.free(editor_rows);
+    if (file) |f| {
+        // HACK
+        var file_buffer: [1024 * 16]u8 = undefined;
+        var file_reader = f.reader(io, &file_buffer);
+        const f_reader = &file_reader.interface;
+
+        var row_list: std.ArrayList([]const u8) = .empty;
+        errdefer row_list.deinit(gpa);
+
+        const max_columns: usize = @intCast(window_size.col);
+        while (true) {
+            const line = f_reader.takeDelimiterExclusive('\n') catch |err| switch (err) {
+                error.StreamTooLong => {
+                    const truncated_line = reader.readAllocShort(gpa, max_columns) catch |err2| switch (err2) {
+                        error.EndOfStream => break,
+                        else => return err2,
+                    };
+                    errdefer gpa.free(truncated_line);
+                    try row_list.append(gpa, truncated_line);
+
+                    _ = f_reader.discardDelimiterInclusive('\n') catch |err3| switch (err3) {
+                        error.EndOfStream => break,
+                        else => return err3,
+                    };
+
+                    continue;
+                },
+                error.EndOfStream => break,
+                else => return err,
+            };
+
+            f_reader.toss(1);
+            const exclude_cr = mem.trimEnd(u8, line, "\r");
+            const truncated_line = if (exclude_cr.len > max_columns) exclude_cr[0..max_columns] else exclude_cr;
+            try row_list.append(gpa, truncated_line);
+        }
+
+        editor_rows = try row_list.toOwnedSlice(gpa);
+    }
+
+    const has_rows_to_draw = file != null and editor_rows.len > 0;
+
     while (true) {
         try writer.writeAll(escape_seq_prefix ++ "?25l"); // hide cursor
         try writer.writeAll(escape_seq_prefix ++ "H"); // reposition the cursor at top left corner. equivalent to \x1b[1;1H;
 
         for (0..window_size.row) |i| {
-            try writer.writeByte('~');
-
-            if (i == window_size.row / 2) {
+            if (!has_rows_to_draw and i == window_size.row / 2) {
                 const welcome_msg_fmt = "SSED -- version {s}\r\n";
                 const padding = (window_size.col - ((welcome_msg_fmt.len - 5) + editor_version.len)) / 2;
 
                 for (0..padding - 1) |_| try writer.writeByte(' ');
                 try writer.print(welcome_msg_fmt, .{editor_version});
+                try writer.writeAll(escape_seq_prefix ++ "K");
                 continue;
+            }
+
+            if (has_rows_to_draw and i < editor_rows.len) {
+                try writer.writeAll(editor_rows[i]);
+            } else {
+                try writer.writeByte('~');
             }
 
             try writer.writeAll(escape_seq_prefix ++ "K"); // clear line from active cursor position to end of the line
