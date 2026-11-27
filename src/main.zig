@@ -10,22 +10,18 @@ const ctrl_seq_prefix = "\x1b[";
 const editor_version = "0.0.1"; // TODO: get version from build.zig.zon
 
 const Key = union(enum) {
-    const Other = enum {
-        page_down,
-        page_up,
-        home,
-        end,
-        delete,
-        backspace,
-        escape,
-        arrow_up,
-        arrow_down,
-        arrow_left,
-        arrow_right,
-    };
-
-    byte: u8,
-    other: Other,
+    page_down,
+    page_up,
+    home,
+    end,
+    delete,
+    backspace,
+    escape,
+    arrow_up,
+    arrow_down,
+    arrow_left,
+    arrow_right,
+    other: u8,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -152,7 +148,17 @@ pub fn main(init: std.process.Init) !void {
         };
 
         switch (key) {
-            .byte => |byte| {
+            .arrow_left => cursor.move(.left, window_size),
+            .arrow_down => cursor.move(.down, window_size),
+            .arrow_up => cursor.move(.up, window_size),
+            .arrow_right => cursor.move(.right, window_size),
+            .page_up, .page_down => {
+                const direction: term.Cursor.Direction = if (key == .page_up) .up else .down;
+                for (0..window_size.row) |_| cursor.move(direction, window_size);
+            },
+            .home => cursor.x = 0,
+            .end => cursor.x = window_size.col - 1,
+            .other => |byte| {
                 if (byte == ctrlKey('q')) break;
                 switch (byte) {
                     'a', 'h' => cursor.move(.left, window_size),
@@ -162,62 +168,51 @@ pub fn main(init: std.process.Init) !void {
                     else => {},
                 }
             },
-            .other => |other| switch (other) {
-                .arrow_left => cursor.move(.left, window_size),
-                .arrow_down => cursor.move(.down, window_size),
-                .arrow_up => cursor.move(.up, window_size),
-                .arrow_right => cursor.move(.right, window_size),
-                .page_up, .page_down => {
-                    const direction: term.Cursor.Direction = if (other == .page_up) .up else .down;
-                    for (0..window_size.row) |_| cursor.move(direction, window_size);
-                },
-                .home => cursor.x = 0,
-                .end => cursor.x = window_size.col - 1,
-                else => {},
-            },
+            else => {},
         }
     }
 }
 
 fn readKey(reader: *Io.Reader) !Key {
     const byte = try reader.takeByte();
-    if (byte != ascii.control_code.esc) return .{ .byte = byte };
+    if (byte != ascii.control_code.esc) return .{ .other = byte };
+
     var sequence_buf: [3]u8 = undefined;
-    sequence_buf[0] = reader.takeByte() catch return .{ .other = .escape };
-    sequence_buf[1] = reader.takeByte() catch return .{ .other = .escape };
+    sequence_buf[0] = reader.takeByte() catch return .escape;
+    sequence_buf[1] = reader.takeByte() catch return .escape;
 
     if (sequence_buf[0] == 'O') switch (sequence_buf[1]) {
-        'H' => return .{ .other = .home },
-        'F' => return .{ .other = .end },
+        'H' => return .home,
+        'F' => return .end,
         else => {},
     };
 
-    if (sequence_buf[0] != '[') return .{ .other = .escape };
+    if (sequence_buf[0] != '[') return .escape;
     if (sequence_buf[1] >= '0' and sequence_buf[1] <= '9') {
-        sequence_buf[2] = reader.takeByte() catch return .{ .other = .escape };
+        sequence_buf[2] = reader.takeByte() catch return .escape;
         if (sequence_buf[2] == '~') switch (sequence_buf[1]) {
-            '5' => return .{ .other = .page_up },
-            '6' => return .{ .other = .page_down },
-            '3' => return .{ .other = .delete },
-            '1', '7' => return .{ .other = .home },
-            '4', '8' => return .{ .other = .end },
+            '5' => return .page_up,
+            '6' => return .page_down,
+            '3' => return .delete,
+            '1', '7' => return .home,
+            '4', '8' => return .end,
             else => {},
         };
 
-        return .{ .other = .escape };
+        return .escape;
     }
 
     switch (sequence_buf[1]) {
-        'A' => return .{ .other = .arrow_up },
-        'B' => return .{ .other = .arrow_down },
-        'C' => return .{ .other = .arrow_right },
-        'D' => return .{ .other = .arrow_left },
-        'H' => return .{ .other = .home },
-        'F' => return .{ .other = .end },
+        'A' => return .arrow_up,
+        'B' => return .arrow_down,
+        'C' => return .arrow_right,
+        'D' => return .arrow_left,
+        'H' => return .home,
+        'F' => return .end,
         else => {},
     }
 
-    return .{ .other = .escape };
+    return .escape;
 }
 
 fn ctrlKey(byte: u8) u8 {
