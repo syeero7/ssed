@@ -67,10 +67,13 @@ pub fn main(init: std.process.Init) !void {
     }
 
     var editor_rows: [][]const u8 = undefined;
-    defer if (file != null) gpa.free(editor_rows);
+    defer if (file != null) {
+        for (editor_rows) |row| gpa.free(row);
+        gpa.free(editor_rows);
+    };
     if (file) |f| {
         // HACK
-        var file_buffer: [1024 * 16]u8 = undefined;
+        var file_buffer: [1024]u8 = undefined;
         var file_reader = f.reader(io, &file_buffer);
         const f_reader = &file_reader.interface;
 
@@ -102,7 +105,9 @@ pub fn main(init: std.process.Init) !void {
             f_reader.toss(1);
             const exclude_cr = mem.trimEnd(u8, line, "\r");
             const truncated_line = if (exclude_cr.len > max_columns) exclude_cr[0..max_columns] else exclude_cr;
-            try row_list.append(gpa, truncated_line);
+            const line_copy = try gpa.dupe(u8, truncated_line);
+            errdefer gpa.free(line_copy);
+            try row_list.append(gpa, line_copy);
         }
 
         editor_rows = try row_list.toOwnedSlice(gpa);
