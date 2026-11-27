@@ -4,11 +4,13 @@ const posix = std.posix;
 const ascii = std.ascii;
 const Io = std.Io;
 
-const escape_seq_prefix = "\x1b[";
+const term = @import("terminal.zig");
+
+const ctrl_seq_prefix = "\x1b[";
 const editor_version = "0.0.1"; // TODO: get version from build.zig.zon
 
 const Key = union(enum) {
-    const Control = enum {
+    const Other = enum {
         page_down,
         page_up,
         home,
@@ -23,7 +25,7 @@ const Key = union(enum) {
     };
 
     byte: u8,
-    control: Control,
+    other: Other,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -36,7 +38,7 @@ pub fn main(init: std.process.Init) !void {
     const stdout = Io.File.stdout();
     defer stdout.close(io);
 
-    const raw_mode = try RawMode.init();
+    const raw_mode = try term.RawMode.init();
     defer raw_mode.deinit();
 
     const file: ?Io.File = blk: {
@@ -57,12 +59,12 @@ pub fn main(init: std.process.Init) !void {
     var stdout_writer = stdout.writer(io, &stdout_buffer);
     const writer = &stdout_writer.interface;
 
-    const window_size = try getWindowSize(writer, reader);
-    var cursor: struct { x: u16, y: u16 } = .{ .x = 0, .y = 0 };
+    const window_size = try term.getWindowSize(writer, reader);
+    var cursor = term.Cursor.init(writer);
 
     defer {
-        writer.writeAll(escape_seq_prefix ++ "2J") catch {}; // clear the screen
-        writer.writeAll(escape_seq_prefix ++ "H") catch {};
+        writer.writeAll(ctrl_seq_prefix ++ "2J") catch {}; // clear the screen
+        cursor.reset() catch {};
         writer.flush() catch {};
     }
 
@@ -116,8 +118,8 @@ pub fn main(init: std.process.Init) !void {
     const has_rows_to_draw = file != null and editor_rows.len > 0;
 
     while (true) {
-        try writer.writeAll(escape_seq_prefix ++ "?25l"); // hide cursor
-        try writer.writeAll(escape_seq_prefix ++ "H"); // reposition the cursor at top left corner. equivalent to \x1b[1;1H;
+        try cursor.hide();
+        try cursor.reset();
 
         for (0..window_size.row) |i| {
             if (!has_rows_to_draw and i == window_size.row / 2) {
@@ -126,7 +128,7 @@ pub fn main(init: std.process.Init) !void {
 
                 for (0..padding - 1) |_| try writer.writeByte(' ');
                 try writer.print(welcome_msg_fmt, .{editor_version});
-                try writer.writeAll(escape_seq_prefix ++ "K");
+                try cursor.clearLine();
                 continue;
             }
 
@@ -136,13 +138,12 @@ pub fn main(init: std.process.Init) !void {
                 try writer.writeByte('~');
             }
 
-            try writer.writeAll(escape_seq_prefix ++ "K"); // clear line from active cursor position to end of the line
+            try cursor.clearLine();
             if (i < window_size.row - 1) try writer.writeAll("\r\n");
         }
 
-        var cursor_buf: [24]u8 = undefined;
-        try writer.writeAll(try mem.print(&cursor_buf, escape_seq_prefix ++ "{d};{d}H", .{ cursor.y + 1, cursor.x + 1 }));
-        try writer.writeAll(escape_seq_prefix ++ "?25h"); // show cursor
+        try cursor.render();
+        try cursor.show();
         try writer.flush();
 
         const key = readKey(reader) catch |err| switch (err) {
@@ -150,31 +151,25 @@ pub fn main(init: std.process.Init) !void {
             else => return err,
         };
 
-        sw: switch (key) {
+        switch (key) {
             .byte => |byte| {
                 if (byte == ctrlKey('q')) break;
                 switch (byte) {
-                    'a', 'h' => cursor.x -= if (cursor.x == 0) 0 else 1,
-                    's', 'j' => cursor.y = @min(cursor.y + 1, window_size.row - 1),
-                    'w', 'k' => cursor.y -= if (cursor.y == 0) 0 else 1,
-                    'd', 'l' => cursor.x = @min(cursor.x + 1, window_size.col - 1),
+                    'a', 'h' => cursor.move(.left, window_size),
+                    's', 'j' => cursor.move(.down, window_size),
+                    'w', 'k' => cursor.move(.up, window_size),
+                    'd', 'l' => cursor.move(.right, window_size),
                     else => {},
                 }
             },
-            .control => |control| switch (control) {
-                .arrow_left => continue :sw .{ .byte = 'a' },
-                .arrow_down => continue :sw .{ .byte = 's' },
-                .arrow_up => continue :sw .{ .byte = 'w' },
-                .arrow_right => continue :sw .{ .byte = 'd' },
+            .other => |other| switch (other) {
+                .arrow_left => cursor.move(.left, window_size),
+                .arrow_down => cursor.move(.down, window_size),
+                .arrow_up => cursor.move(.up, window_size),
+                .arrow_right => cursor.move(.right, window_size),
                 .page_up, .page_down => {
-                    var rows = window_size.row;
-                    while (rows > 0) : (rows -= 1) {
-                        if (control == .page_up) {
-                            cursor.y -= if (cursor.y == 0) 0 else 1;
-                        } else {
-                            cursor.y = @min(cursor.y + 1, window_size.row - 1);
-                        }
-                    }
+                    const direction: term.Cursor.Direction = if (other == .page_up) .up else .down;
+                    for (0..window_size.row) |_| cursor.move(direction, window_size);
                 },
                 .home => cursor.x = 0,
                 .end => cursor.x = window_size.col - 1,
@@ -188,101 +183,43 @@ fn readKey(reader: *Io.Reader) !Key {
     const byte = try reader.takeByte();
     if (byte != ascii.control_code.esc) return .{ .byte = byte };
     var sequence_buf: [3]u8 = undefined;
-    sequence_buf[0] = reader.takeByte() catch return .{ .control = .escape };
-    sequence_buf[1] = reader.takeByte() catch return .{ .control = .escape };
+    sequence_buf[0] = reader.takeByte() catch return .{ .other = .escape };
+    sequence_buf[1] = reader.takeByte() catch return .{ .other = .escape };
 
     if (sequence_buf[0] == 'O') switch (sequence_buf[1]) {
-        'H' => return .{ .control = .home },
-        'F' => return .{ .control = .end },
+        'H' => return .{ .other = .home },
+        'F' => return .{ .other = .end },
         else => {},
     };
 
-    if (sequence_buf[0] != '[') return .{ .control = .escape };
+    if (sequence_buf[0] != '[') return .{ .other = .escape };
     if (sequence_buf[1] >= '0' and sequence_buf[1] <= '9') {
-        sequence_buf[2] = reader.takeByte() catch return .{ .control = .escape };
+        sequence_buf[2] = reader.takeByte() catch return .{ .other = .escape };
         if (sequence_buf[2] == '~') switch (sequence_buf[1]) {
-            '5' => return .{ .control = .page_up },
-            '6' => return .{ .control = .page_down },
-            '3' => return .{ .control = .delete },
-            '1', '7' => return .{ .control = .home },
-            '4', '8' => return .{ .control = .end },
+            '5' => return .{ .other = .page_up },
+            '6' => return .{ .other = .page_down },
+            '3' => return .{ .other = .delete },
+            '1', '7' => return .{ .other = .home },
+            '4', '8' => return .{ .other = .end },
             else => {},
         };
 
-        return .{ .control = .escape };
+        return .{ .other = .escape };
     }
 
     switch (sequence_buf[1]) {
-        'A' => return .{ .control = .arrow_up },
-        'B' => return .{ .control = .arrow_down },
-        'C' => return .{ .control = .arrow_right },
-        'D' => return .{ .control = .arrow_left },
-        'H' => return .{ .control = .home },
-        'F' => return .{ .control = .end },
+        'A' => return .{ .other = .arrow_up },
+        'B' => return .{ .other = .arrow_down },
+        'C' => return .{ .other = .arrow_right },
+        'D' => return .{ .other = .arrow_left },
+        'H' => return .{ .other = .home },
+        'F' => return .{ .other = .end },
         else => {},
     }
 
-    return .{ .control = .escape };
+    return .{ .other = .escape };
 }
 
 fn ctrlKey(byte: u8) u8 {
     return byte & ascii.control_code.us;
 }
-
-fn getWindowSize(writer: *Io.Writer, reader: *Io.Reader) !posix.winsize {
-    var window_size: posix.winsize = undefined;
-    const err = posix.system.ioctl(posix.STDOUT_FILENO, posix.T.IOCGWINSZ, @intFromPtr(&window_size));
-    if (err != -1 and window_size.col > 0) return window_size;
-
-    const size = try getCursorPosition(writer, reader);
-    window_size.row = size.row;
-    window_size.col = size.col;
-    return window_size;
-}
-
-fn getCursorPosition(writer: *Io.Writer, reader: *Io.Reader) !struct { row: u16, col: u16 } {
-    try writer.writeAll(escape_seq_prefix ++ "999C" ++ escape_seq_prefix ++ "999B"); // move cursor right 999 then cursor down 999
-    try writer.writeAll(escape_seq_prefix ++ "6n"); // report active cursor position
-    try writer.flush();
-
-    const sequence = try reader.takeDelimiterExclusive('R');
-    const sequence_rest = mem.cutPrefix(u8, sequence, escape_seq_prefix) orelse return error.EscSeqPrefixNotFound;
-    const row_str, const col_str = mem.cutScalar(u8, sequence_rest, ';') orelse return error.RowColSepatatorNotFound;
-
-    const row = try std.fmt.parseInt(u16, row_str, 10);
-    const col = try std.fmt.parseInt(u16, col_str, 10);
-    return .{ .row = row, .col = col };
-}
-
-const RawMode = struct {
-    termios: posix.termios,
-
-    pub fn init() !@This() {
-        const termios = try posix.tcgetattr(posix.STDIN_FILENO);
-        var raw = termios;
-
-        inline for ([_][]const u8{ "ECHO", "ICANON", "ISIG", "IEXTEN" }) |flag| {
-            @field(raw.lflag, flag) = false;
-        }
-
-        inline for ([_][]const u8{ "IXON", "ICRNL", "BRKINT", "INPCK", "ISTRIP" }) |flag| {
-            @field(raw.iflag, flag) = false;
-        }
-
-        raw.oflag.OPOST = false;
-        raw.cflag.CSIZE = .CS8;
-
-        raw.cc[@as(usize, @intCast(@backingInt(posix.V.MIN)))] = 0;
-        raw.cc[@as(usize, @intCast(@backingInt(posix.V.TIME)))] = 1;
-
-        try posix.tcsetattr(posix.STDIN_FILENO, .FLUSH, raw);
-        return .{ .termios = termios };
-    }
-
-    pub fn deinit(self: @This()) void {
-        posix.tcsetattr(posix.STDIN_FILENO, .FLUSH, self.termios) catch |err| {
-            std.debug.print("raw mode deinit err: {any}\r\n", .{err});
-            return;
-        };
-    }
-};
