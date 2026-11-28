@@ -174,41 +174,38 @@ pub fn main(init: std.process.Init) !void {
 }
 
 fn readKey(reader: *Io.Reader) !Key {
-    const byte = try reader.takeByte();
-    if (byte != ascii.control_code.esc) return .{ .other = byte };
+    const @"1st_byte" = try reader.takeByte();
+    if (@"1st_byte" != '\x1b') return .{ .other = @"1st_byte" };
 
-    var sequence_buf: [3]u8 = undefined;
-    sequence_buf[0] = reader.takeByte() catch return .escape;
-    sequence_buf[1] = reader.takeByte() catch return .escape;
+    const @"2nd_byte" = try reader.takeByte();
+    const @"3rd_byte" = try reader.takeByte();
 
-    if (sequence_buf[0] == 'O') switch (sequence_buf[1]) {
-        'H' => return .home,
-        'F' => return .end,
-        else => {},
-    };
-
-    if (sequence_buf[0] != '[') return .escape;
-    if (sequence_buf[1] >= '0' and sequence_buf[1] <= '9') {
-        sequence_buf[2] = reader.takeByte() catch return .escape;
-        if (sequence_buf[2] == '~') switch (sequence_buf[1]) {
-            '5' => return .page_up,
-            '6' => return .page_down,
-            '3' => return .delete,
-            '1', '7' => return .home,
-            '4', '8' => return .end,
+    switch (@"2nd_byte") {
+        'O' => switch (@"3rd_byte") {
+            'H' => return .home,
+            'F' => return .end,
             else => {},
-        };
-
-        return .escape;
-    }
-
-    switch (sequence_buf[1]) {
-        'A' => return .arrow_up,
-        'B' => return .arrow_down,
-        'C' => return .arrow_right,
-        'D' => return .arrow_left,
-        'H' => return .home,
-        'F' => return .end,
+        },
+        '[' => switch (@"3rd_byte") {
+            '0'...'9' => {
+                const @"4th_byte" = try reader.takeByte();
+                if (@"4th_byte" == '~') switch (@"3rd_byte") {
+                    '5' => return .page_up,
+                    '6' => return .page_down,
+                    '3' => return .delete,
+                    '1', '7' => return .home,
+                    '4', '8' => return .end,
+                    else => {},
+                };
+            },
+            'A' => return .arrow_up,
+            'B' => return .arrow_down,
+            'C' => return .arrow_right,
+            'D' => return .arrow_left,
+            'H' => return .home,
+            'F' => return .end,
+            else => {},
+        },
         else => {},
     }
 
