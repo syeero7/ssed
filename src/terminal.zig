@@ -11,6 +11,8 @@ pub const Cursor = struct {
     y: u16 = 0,
     stdout_writer: *Io.Writer,
 
+    pub const Position = struct { x: u16, y: u16 };
+
     pub const Direction = enum {
         up,
         down,
@@ -31,19 +33,19 @@ pub const Cursor = struct {
         try self.stdout_writer.writeAll(ctrl_seq_prefix ++ "?25l");
     }
 
-    pub fn move(self: *@This(), direction: Direction, window_size: posix.winsize) void {
+    pub fn move(self: *@This(), direction: Direction, max: Position) void {
         return switch (direction) {
             .up => {
                 if (self.y > 0) self.y -= 1;
             },
             .down => {
-                if (window_size.row - 1 > self.y) self.y += 1;
+                if (max.y - 1 > self.y) self.y += 1;
             },
             .left => {
                 if (self.x > 0) self.x -= 1;
             },
             .right => {
-                if (window_size.col - 1 > self.x) self.x += 1;
+                if (max.x - 1 > self.x) self.x += 1;
             },
         };
     }
@@ -102,13 +104,13 @@ pub fn getWindowSize(writer: *Io.Writer, reader: *Io.Reader) !posix.winsize {
     const code = posix.system.ioctl(posix.STDOUT_FILENO, posix.T.IOCGWINSZ, @intFromPtr(&window_size));
     if (code != -1 and window_size.col > 0) return window_size;
 
-    const size = try getCursorPosition(writer, reader);
-    window_size.row = size.row;
-    window_size.col = size.col;
+    const position = try getCursorPosition(writer, reader);
+    window_size.row = position.y;
+    window_size.col = position.x;
     return window_size;
 }
 
-pub fn getCursorPosition(writer: *Io.Writer, reader: *Io.Reader) !struct { row: u16, col: u16 } {
+pub fn getCursorPosition(writer: *Io.Writer, reader: *Io.Reader) !Cursor.Position {
     try writer.writeAll(ctrl_seq_prefix ++ "999C" ++ ctrl_seq_prefix ++ "999B"); // move cursor right 999 then cursor down 999
     try writer.writeAll(ctrl_seq_prefix ++ "6n"); // report active cursor position
     try writer.flush();
@@ -117,7 +119,7 @@ pub fn getCursorPosition(writer: *Io.Writer, reader: *Io.Reader) !struct { row: 
     const sequence_rest = mem.cutPrefix(u8, sequence, ctrl_seq_prefix).?;
     const row_str, const col_str = mem.cutScalar(u8, sequence_rest, ';').?;
     return .{
-        .row = try std.fmt.parseInt(u16, row_str, 10),
-        .col = try std.fmt.parseInt(u16, col_str, 10),
+        .y = try std.fmt.parseInt(u16, row_str, 10),
+        .x = try std.fmt.parseInt(u16, col_str, 10),
     };
 }

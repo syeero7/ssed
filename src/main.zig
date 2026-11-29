@@ -147,24 +147,26 @@ pub fn main(init: std.process.Init) !void {
             else => return err,
         };
 
+        const max_cursor_position: term.Cursor.Position = .{ .x = window_size.col, .y = window_size.row };
+
         switch (key) {
-            .arrow_left => cursor.move(.left, window_size),
-            .arrow_down => cursor.move(.down, window_size),
-            .arrow_up => cursor.move(.up, window_size),
-            .arrow_right => cursor.move(.right, window_size),
+            .arrow_left => cursor.move(.left, max_cursor_position),
+            .arrow_down => cursor.move(.down, max_cursor_position),
+            .arrow_up => cursor.move(.up, max_cursor_position),
+            .arrow_right => cursor.move(.right, max_cursor_position),
             .page_up, .page_down => {
                 const direction: term.Cursor.Direction = if (key == .page_up) .up else .down;
-                for (0..window_size.row) |_| cursor.move(direction, window_size);
+                for (0..max_cursor_position.y) |_| cursor.move(direction, max_cursor_position);
             },
             .home => cursor.x = 0,
-            .end => cursor.x = window_size.col - 1,
+            .end => cursor.x = max_cursor_position.x - 1,
             .other => |byte| {
                 if (byte == ctrlKey('q')) break;
                 switch (byte) {
-                    'a', 'h' => cursor.move(.left, window_size),
-                    's', 'j' => cursor.move(.down, window_size),
-                    'w', 'k' => cursor.move(.up, window_size),
-                    'd', 'l' => cursor.move(.right, window_size),
+                    'a', 'h' => cursor.move(.left, max_cursor_position),
+                    's', 'j' => cursor.move(.down, max_cursor_position),
+                    'w', 'k' => cursor.move(.up, max_cursor_position),
+                    'd', 'l' => cursor.move(.right, max_cursor_position),
                     else => {},
                 }
             },
