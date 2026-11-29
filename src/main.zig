@@ -114,10 +114,12 @@ pub fn main(init: std.process.Init) !void {
     const has_rows_to_draw = file != null and editor_rows.len > 0;
 
     while (true) {
+        cursor.scroll(window_size);
         try cursor.hide();
         try cursor.reset();
 
         for (0..window_size.row) |i| {
+            const current_row = i + cursor.offset_y;
             if (!has_rows_to_draw and i == window_size.row / 2) {
                 const welcome_msg_fmt = "SSED -- version {s}\r\n";
                 const padding = (window_size.col - ((welcome_msg_fmt.len - 5) + editor_version.len)) / 2;
@@ -128,8 +130,8 @@ pub fn main(init: std.process.Init) !void {
                 continue;
             }
 
-            if (has_rows_to_draw and i < editor_rows.len) {
-                try writer.writeAll(editor_rows[i]);
+            if (has_rows_to_draw and current_row < editor_rows.len) {
+                try writer.writeAll(editor_rows[current_row]);
             } else {
                 try writer.writeByte('~');
             }
@@ -147,7 +149,10 @@ pub fn main(init: std.process.Init) !void {
             else => return err,
         };
 
-        const max_cursor_position: term.Cursor.Position = .{ .x = window_size.col, .y = window_size.row };
+        const max_cursor_position: term.Cursor.Position = .{
+            .y = @intCast(editor_rows.len),
+            .x = window_size.col,
+        };
 
         switch (key) {
             .arrow_left => cursor.move(.left, max_cursor_position),

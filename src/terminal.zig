@@ -9,6 +9,7 @@ const ctrl_seq_prefix = "\x1b[";
 pub const Cursor = struct {
     x: u16 = 0,
     y: u16 = 0,
+    offset_y: u16 = 0,
     stdout_writer: *Io.Writer,
 
     pub const Position = struct { x: u16, y: u16 };
@@ -33,13 +34,18 @@ pub const Cursor = struct {
         try self.stdout_writer.writeAll(ctrl_seq_prefix ++ "?25l");
     }
 
+    pub fn scroll(self: *@This(), window_size: posix.winsize) void {
+        if (self.y < self.offset_y) self.offset_y = self.y;
+        if (self.y >= self.offset_y + window_size.row) self.offset_y = self.y - (window_size.row + 1);
+    }
+
     pub fn move(self: *@This(), direction: Direction, max: Position) void {
         return switch (direction) {
             .up => {
                 if (self.y > 0) self.y -= 1;
             },
             .down => {
-                if (max.y - 1 > self.y) self.y += 1;
+                if (self.y < max.y) self.y += 1;
             },
             .left => {
                 if (self.x > 0) self.x -= 1;
@@ -57,7 +63,10 @@ pub const Cursor = struct {
 
     pub fn render(self: @This()) !void {
         var buffer: [24]u8 = undefined;
-        const sequence = try mem.print(&buffer, ctrl_seq_prefix ++ "{d};{d}H", .{ self.y + 1, self.x + 1 });
+        const sequence = try mem.print(&buffer, ctrl_seq_prefix ++ "{d};{d}H", .{
+            (self.y - self.offset_y) + 1,
+            self.x + 1,
+        });
         try self.stdout_writer.writeAll(sequence);
     }
 
