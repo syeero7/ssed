@@ -52,11 +52,27 @@ pub const Cursor = struct {
                 if (self.y < @as(u16, @intCast(editor_rows.len))) self.y += 1;
             },
             .left => {
-                if (self.x > 0) self.x -= 1;
+                if (self.x > 0) {
+                    self.x -= 1;
+                    return;
+                }
+                if (self.y > 0) {
+                    self.y -= 1;
+                    const row = self.currentRow(editor_rows) orelse return;
+                    self.x = @intCast(row.len);
+                }
             },
             .right => {
                 const row = self.currentRow(editor_rows) orelse return;
-                if (self.x < @as(u16, @intCast(row.len))) self.x += 1;
+                const row_length: u16 = @intCast(row.len);
+                if (self.x < row_length) {
+                    self.x += 1;
+                    return;
+                }
+                if (self.x == row_length) {
+                    self.y += 1;
+                    self.x = 0;
+                }
             },
         }
 
