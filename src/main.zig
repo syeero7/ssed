@@ -78,7 +78,7 @@ pub fn main(init: std.process.Init) !void {
         var row_list: std.ArrayList([]const u8) = .empty;
         errdefer row_list.deinit(gpa);
 
-        const max_columns: usize = @intCast(window_size.col);
+        const max_columns: usize = @intCast(window_size.col * 2);
         while (true) {
             const line = f_reader.takeDelimiterExclusive('\n') catch |err| switch (err) {
                 error.StreamTooLong => {
@@ -88,12 +88,6 @@ pub fn main(init: std.process.Init) !void {
                     };
                     errdefer gpa.free(truncated_line);
                     try row_list.append(gpa, truncated_line);
-
-                    _ = f_reader.discardDelimiterInclusive('\n') catch |err3| switch (err3) {
-                        error.EndOfStream => break,
-                        else => return err3,
-                    };
-
                     continue;
                 },
                 error.EndOfStream => break,
@@ -119,7 +113,7 @@ pub fn main(init: std.process.Init) !void {
         try cursor.reset();
 
         for (0..window_size.row) |i| {
-            const current_row = i + cursor.offset_y;
+            const current_row_index = i + cursor.offset_y;
             if (!has_rows_to_draw and i == window_size.row / 2) {
                 const welcome_msg_fmt = "SSED -- version {s}\r\n";
                 const padding = (window_size.col - ((welcome_msg_fmt.len - 5) + editor_version.len)) / 2;
@@ -130,8 +124,13 @@ pub fn main(init: std.process.Init) !void {
                 continue;
             }
 
-            if (has_rows_to_draw and current_row < editor_rows.len) {
-                try writer.writeAll(editor_rows[current_row]);
+            if (has_rows_to_draw and current_row_index < editor_rows.len) {
+                const current_row = editor_rows[current_row_index];
+                if (current_row.len > cursor.offset_x) {
+                    const length = cursor.offset_x + window_size.col;
+                    const row_end = if (current_row.len > length) length else current_row.len;
+                    try writer.writeAll(current_row[cursor.offset_x..row_end]);
+                }
             } else {
                 try writer.writeByte('~');
             }
