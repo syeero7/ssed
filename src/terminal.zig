@@ -43,22 +43,31 @@ pub const Cursor = struct {
         if (self.x >= self.offset_x + window_size.col) self.offset_x = self.x - (window_size.col - 1);
     }
 
-    pub fn move(self: *@This(), direction: Direction, max: Position) void {
-        return switch (direction) {
+    pub fn move(self: *@This(), direction: Direction, editor_rows: []const []const u8) void {
+        switch (direction) {
             .up => {
                 if (self.y > 0) self.y -= 1;
             },
             .down => {
-                if (self.y < max.y) self.y += 1;
+                if (self.y < @as(u16, @intCast(editor_rows.len))) self.y += 1;
             },
             .left => {
                 if (self.x > 0) self.x -= 1;
             },
             .right => {
-                // if (max.x - 1 > self.x) self.x += 1;
-                self.x += 1;
+                const row = self.currentRow(editor_rows) orelse return;
+                if (self.x < @as(u16, @intCast(row.len))) self.x += 1;
             },
-        };
+        }
+
+        const row_length: u16 = if (self.currentRow(editor_rows)) |row| @intCast(row.len) else 0;
+        if (self.x > row_length) self.x = row_length;
+    }
+
+    pub fn currentRow(self: @This(), rows: []const []const u8) ?[]const u8 {
+        const index: usize = @intCast(self.y);
+        if (index >= rows.len) return null;
+        return rows[index];
     }
 
     /// clear from active cursor position to end of the line

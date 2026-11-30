@@ -148,29 +148,22 @@ pub fn main(init: std.process.Init) !void {
             else => return err,
         };
 
-        const max_cursor_position: term.Cursor.Position = .{
-            .y = @intCast(editor_rows.len),
-            .x = window_size.col,
-        };
-
         switch (key) {
-            .arrow_left => cursor.move(.left, max_cursor_position),
-            .arrow_down => cursor.move(.down, max_cursor_position),
-            .arrow_up => cursor.move(.up, max_cursor_position),
-            .arrow_right => cursor.move(.right, max_cursor_position),
-            .page_up, .page_down => {
-                const direction: term.Cursor.Direction = if (key == .page_up) .up else .down;
-                for (0..max_cursor_position.y) |_| cursor.move(direction, max_cursor_position);
-            },
+            .arrow_left => cursor.move(.left, editor_rows),
+            .arrow_down => cursor.move(.down, editor_rows),
+            .arrow_up => cursor.move(.up, editor_rows),
+            .arrow_right => cursor.move(.right, editor_rows),
+            .page_up => cursor.y = 0,
+            .page_down => cursor.y = if (editor_rows.len > 0) @intCast(editor_rows.len - 1) else 0,
             .home => cursor.x = 0,
-            .end => cursor.x = max_cursor_position.x - 1,
+            .end => cursor.x = if (cursor.currentRow(editor_rows)) |row| @intCast(row.len) else 0,
             .other => |byte| {
                 if (byte == ctrlKey('q')) break;
                 switch (byte) {
-                    'a', 'h' => cursor.move(.left, max_cursor_position),
-                    's', 'j' => cursor.move(.down, max_cursor_position),
-                    'w', 'k' => cursor.move(.up, max_cursor_position),
-                    'd', 'l' => cursor.move(.right, max_cursor_position),
+                    'a', 'h' => cursor.move(.left, editor_rows),
+                    's', 'j' => cursor.move(.down, editor_rows),
+                    'w', 'k' => cursor.move(.up, editor_rows),
+                    'd', 'l' => cursor.move(.right, editor_rows),
                     else => {},
                 }
             },
