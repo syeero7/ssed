@@ -172,8 +172,20 @@ pub fn main(init: std.process.Init) !void {
             .arrow_down => cursor.move(.down, editor_rows),
             .arrow_up => cursor.move(.up, editor_rows),
             .arrow_right => cursor.move(.right, editor_rows),
-            .page_up => cursor.y = 0,
-            .page_down => cursor.y = if (editor_rows.len > 0) @intCast(editor_rows.len - 1) else 0,
+            .page_up, .page_down => {
+                const direction: term.Cursor.Direction = blk: {
+                    if (key == .page_up) {
+                        cursor.y = cursor.offset_y;
+                        break :blk .up;
+                    }
+
+                    const row_end = cursor.offset_y + (window_size.row - 1);
+                    cursor.y = if (row_end > editor_rows.len) @intCast(editor_rows.len) else row_end;
+                    break :blk .down;
+                };
+
+                for (0..window_size.row) |_| cursor.move(direction, editor_rows);
+            },
             .home => cursor.x = 0,
             .end => cursor.x = if (cursor.currentRow(editor_rows)) |row| @intCast(row.len) else 0,
             .other => |byte| {
