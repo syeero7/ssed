@@ -142,11 +142,13 @@ pub const RawMode = struct {
 pub fn getWindowSize(writer: *Io.Writer, reader: *Io.Reader) !posix.winsize {
     var window_size: posix.winsize = undefined;
     const code = posix.system.ioctl(posix.STDOUT_FILENO, posix.T.IOCGWINSZ, @intFromPtr(&window_size));
-    if (code != -1 and window_size.col > 0) return window_size;
+    if (code == -1 or window_size.col == 0) {
+        const position = try getCursorPosition(writer, reader);
+        window_size.row = position.y;
+        window_size.col = position.x;
+    }
 
-    const position = try getCursorPosition(writer, reader);
-    window_size.row = position.y;
-    window_size.col = position.x;
+    window_size.row -= 1;
     return window_size;
 }
 

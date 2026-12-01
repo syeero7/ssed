@@ -29,6 +29,26 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
 
+    var filename: []const u8 = undefined;
+    const file: ?Io.File = blk: {
+        var iterator = init.minimal.args.iterate();
+        defer iterator.deinit();
+
+        if (!iterator.skip()) break :blk null;
+        const path = iterator.next() orelse break :blk null;
+        filename = try gpa.dupe(u8, path);
+        errdefer gpa.free(filename);
+
+        break :blk try Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false });
+    };
+    defer if (file) |f| {
+        f.close(io);
+        gpa.free(filename);
+    };
+
+    // TODO:
+    if (file == null) return error.FileRequired;
+
     const stdin = Io.File.stdin();
     defer stdin.close(io);
 
@@ -37,16 +57,6 @@ pub fn main(init: std.process.Init) !void {
 
     const raw_mode = try term.RawMode.init();
     defer raw_mode.deinit();
-
-    const file: ?Io.File = blk: {
-        var iterator = init.minimal.args.iterate();
-        defer iterator.deinit();
-
-        if (!iterator.skip()) break :blk null;
-        const path = iterator.next() orelse break :blk null;
-        break :blk try Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false });
-    };
-    defer if (file) |f| f.close(io);
 
     var stdin_buffer: [1024]u8 = undefined;
     var stdin_reader = stdin.reader(io, &stdin_buffer);
@@ -65,6 +75,8 @@ pub fn main(init: std.process.Init) !void {
         writer.flush() catch {};
     }
 
+    // FIXME: without a file row slices are undefined.
+    // TODO: use a better data structure to store text. (gap buffer, rope)
     var editor_rows: [][]const u8 = undefined;
     var render_rows: [][]const u8 = undefined;
     defer if (file != null) {
@@ -155,8 +167,28 @@ pub fn main(init: std.process.Init) !void {
             }
 
             try cursor.clearLine();
-            if (i < window_size.row - 1) try writer.writeAll("\r\n");
+            try writer.writeAll("\r\n");
         }
+
+        try writer.writeAll(ctrl_seq_prefix ++ "7m"); // switch to inverted colors
+        var status_left_buffer: [64]u8 = undefined;
+        const status_line_left = try mem.print(&status_left_buffer, " {s:<[1]} - {[2]} lines", .{
+            if (file == null) "[No Name]" else if (filename.len > 30) filename[0..30] else filename,
+            30,
+            editor_rows.len,
+        });
+
+        var status_right_buffer: [16]u8 = undefined;
+        const status_line_right = try mem.print(&status_right_buffer, "{d}/{d} ", .{ cursor.y + 1, editor_rows.len });
+
+        try writer.writeAll(status_line_left);
+        const status_text_length = status_line_left.len + status_line_right.len;
+        if (window_size.col > status_text_length) {
+            for (0..(window_size.col - status_text_length)) |_| try writer.writeByte(' ');
+        }
+
+        try writer.writeAll(status_line_right);
+        try writer.writeAll(ctrl_seq_prefix ++ "m"); // switch back to normal
 
         try cursor.render();
         try cursor.show();
