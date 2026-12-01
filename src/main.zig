@@ -147,9 +147,8 @@ pub fn main(init: std.process.Init) !void {
             const current_row_index = i + cursor.offset_y;
             if (!has_rows_to_draw and i == window_size.row / 2) {
                 const welcome_msg_fmt = "SSED -- version {s}\r\n";
-                const padding = (window_size.col - ((welcome_msg_fmt.len - 5) + editor_version.len)) / 2;
-
-                for (0..padding - 1) |_| try writer.writeByte(' ');
+                const padding = (window_size.col - std.fmt.count(welcome_msg_fmt, .{editor_version})) / 2;
+                try writer.splatByteAll(' ', padding);
                 try writer.print(welcome_msg_fmt, .{editor_version});
                 try cursor.clearLine();
                 continue;
@@ -178,15 +177,12 @@ pub fn main(init: std.process.Init) !void {
             editor_rows.len,
         });
 
-        var status_right_buffer: [16]u8 = undefined;
+        var status_right_buffer: [24]u8 = undefined;
         const status_line_right = try mem.print(&status_right_buffer, "{d}/{d} ", .{ cursor.y + 1, editor_rows.len });
 
         try writer.writeAll(status_line_left);
         const status_text_length = status_line_left.len + status_line_right.len;
-        if (window_size.col > status_text_length) {
-            for (0..(window_size.col - status_text_length)) |_| try writer.writeByte(' ');
-        }
-
+        if (window_size.col > status_text_length) try writer.splatByteAll(' ', window_size.col - status_text_length);
         try writer.writeAll(status_line_right);
         try writer.writeAll(ctrl_seq_prefix ++ "m"); // switch back to normal
 
