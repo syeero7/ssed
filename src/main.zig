@@ -8,6 +8,7 @@ const term = @import("terminal.zig");
 
 const ctrl_seq_prefix = "\x1b[";
 const editor_version = "0.0.1"; // TODO: get version from build.zig.zon
+const editor_tab_size = 8;
 
 const Key = union(enum) {
     page_down,
@@ -65,9 +66,15 @@ pub fn main(init: std.process.Init) !void {
     }
 
     var editor_rows: [][]const u8 = undefined;
+    var render_rows: [][]const u8 = undefined;
     defer if (file != null) {
-        for (editor_rows) |row| gpa.free(row);
+        for (editor_rows, render_rows) |s1, s2| {
+            gpa.free(s1);
+            gpa.free(s2);
+        }
+
         gpa.free(editor_rows);
+        gpa.free(render_rows);
     };
     if (file) |f| {
         // HACK
@@ -78,7 +85,11 @@ pub fn main(init: std.process.Init) !void {
         var row_list: std.ArrayList([]const u8) = .empty;
         errdefer row_list.deinit(gpa);
 
+        var render_list: std.ArrayList([]const u8) = .empty;
+        errdefer render_list.deinit(gpa);
+
         const max_columns: usize = @intCast(window_size.col * 2);
+
         while (true) {
             const line = f_reader.takeDelimiterExclusive('\n') catch |err| switch (err) {
                 error.StreamTooLong => {
@@ -88,6 +99,10 @@ pub fn main(init: std.process.Init) !void {
                     };
                     errdefer gpa.free(truncated_line);
                     try row_list.append(gpa, truncated_line);
+
+                    const render_line = try getRenderLine(gpa, truncated_line);
+                    errdefer gpa.free(render_line);
+                    try render_list.append(gpa, render_line);
                     continue;
                 },
                 error.EndOfStream => break,
@@ -95,19 +110,23 @@ pub fn main(init: std.process.Init) !void {
             };
 
             f_reader.toss(1);
-            const exclude_cr = mem.trimEnd(u8, line, "\r");
-            const truncated_line = if (exclude_cr.len > max_columns) exclude_cr[0..max_columns] else exclude_cr;
-            const line_copy = try gpa.dupe(u8, truncated_line);
+            const line_copy = try gpa.dupe(u8, mem.trimEnd(u8, line, "\r"));
             errdefer gpa.free(line_copy);
             try row_list.append(gpa, line_copy);
+
+            const render_line = try getRenderLine(gpa, line_copy);
+            errdefer gpa.free(render_line);
+            try render_list.append(gpa, render_line);
         }
 
         editor_rows = try row_list.toOwnedSlice(gpa);
+        render_rows = try render_list.toOwnedSlice(gpa);
     }
 
-    const has_rows_to_draw = file != null and editor_rows.len > 0;
+    const has_rows_to_draw = file != null and render_rows.len > 0;
 
     while (true) {
+        cursor.render_x = if (cursor.currentRow(editor_rows)) |row| getCursorRenderX(row, cursor.x) else cursor.x;
         cursor.scroll(window_size);
         try cursor.hide();
         try cursor.reset();
@@ -124,8 +143,8 @@ pub fn main(init: std.process.Init) !void {
                 continue;
             }
 
-            if (has_rows_to_draw and current_row_index < editor_rows.len) {
-                const current_row = editor_rows[current_row_index];
+            if (has_rows_to_draw and current_row_index < render_rows.len) {
+                const current_row = render_rows[current_row_index];
                 if (current_row.len > cursor.offset_x) {
                     const length = cursor.offset_x + window_size.col;
                     const row_end = if (current_row.len > length) length else current_row.len;
@@ -213,4 +232,35 @@ fn readKey(reader: *Io.Reader) !Key {
 
 fn ctrlKey(byte: u8) u8 {
     return byte & ascii.control_code.us;
+}
+
+fn getRenderLine(allocator: mem.Allocator, line: []const u8) ![]u8 {
+    var render_line: std.ArrayList(u8) = try .initCapacity(allocator, line.len);
+    errdefer render_line.deinit(allocator);
+
+    for (line) |byte| {
+        if (byte != '\t') {
+            try render_line.append(allocator, byte);
+            continue;
+        }
+
+        try render_line.append(allocator, ' ');
+        while (render_line.items.len % editor_tab_size != 0) try render_line.append(allocator, ' ');
+    }
+
+    return render_line.toOwnedSlice(allocator);
+}
+
+fn getCursorRenderX(line: []const u8, x: u16) u16 {
+    var render_x: u16 = 0;
+    for (0..@intCast(x)) |i| {
+        if (line[i] != '\t') {
+            render_x += 1;
+            continue;
+        }
+
+        render_x += editor_tab_size - (render_x % editor_tab_size);
+    }
+
+    return render_x;
 }
