@@ -25,6 +25,29 @@ const Key = union(enum) {
     other: u8,
 };
 
+const StatusMsg = struct {
+    buffer: [80]u8 = undefined,
+    text: []const u8,
+    timestamp: Io.Clock.Timestamp,
+
+    pub fn init() @This() {
+        return .{ .timestamp = .{ .raw = .zero, .clock = .awake }, .text = "" };
+    }
+
+    pub fn set(self: *@This(), io: Io, comptime fmt: []const u8, args: anytype) !void {
+        @memset(&self.buffer, 0);
+        self.text = try mem.print(&self.buffer, fmt, args);
+        self.timestamp = .now(io, .awake);
+    }
+
+    pub fn get(self: @This(), io: Io) ?[]const u8 {
+        if (self.timestamp.raw.nanoseconds == 0 or self.text.len == 0) return null;
+        const elapsed = self.timestamp.durationTo(.now(io, .awake));
+        if (elapsed.raw.toSeconds() > 5) return null;
+        return self.text;
+    }
+};
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
@@ -136,6 +159,8 @@ pub fn main(init: std.process.Init) !void {
     }
 
     const has_rows_to_draw = file != null and render_rows.len > 0;
+    var status_msg = StatusMsg.init();
+    try status_msg.set(io, "help: Ctrl-Q to quit", .{});
 
     while (true) {
         cursor.render_x = if (cursor.currentRow(editor_rows)) |row| getCursorRenderX(row, cursor.x) else cursor.x;
@@ -185,6 +210,10 @@ pub fn main(init: std.process.Init) !void {
         if (window_size.col > status_text_length) try writer.splatByteAll(' ', window_size.col - status_text_length);
         try writer.writeAll(status_line_right);
         try writer.writeAll(ctrl_seq_prefix ++ "m"); // switch back to normal
+        try writer.writeAll("\r\n");
+
+        try cursor.clearLine();
+        if (status_msg.get(io)) |msg| try writer.writeAll(msg);
 
         try cursor.render();
         try cursor.show();

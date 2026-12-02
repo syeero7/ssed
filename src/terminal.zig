@@ -148,7 +148,7 @@ pub fn getWindowSize(writer: *Io.Writer, reader: *Io.Reader) !posix.winsize {
         window_size.col = position.x;
     }
 
-    window_size.row -= 1;
+    window_size.row -= 2;
     return window_size;
 }
 
