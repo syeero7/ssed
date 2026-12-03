@@ -25,7 +25,7 @@ pub fn fromFile(io: Io, allocator: Allocator, file: Io.File, file_len: usize) !G
     errdefer allocator.free(buffer);
 
     _ = try file.readPositionalAll(io, buffer, 0);
-    return .{ .buffer = buffer, .gap_end = capacity };
+    return .{ .buffer = buffer, .gap_start = file_len, .gap_end = capacity };
 }
 
 pub fn grow(self: *GapBuffer, allocator: Allocator) !void {
