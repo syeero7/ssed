@@ -1,6 +1,5 @@
 const std = @import("std");
 const mem = std.mem;
-const posix = std.posix;
 const ascii = std.ascii;
 const Io = std.Io;
 
@@ -134,7 +133,7 @@ pub fn main(init: std.process.Init) !void {
         var render_list: std.ArrayList([]const u8) = .empty;
         errdefer render_list.deinit(gpa);
 
-        const max_columns: usize = @intCast(window_size.col * 2);
+        const max_columns = window_size.col * 2;
 
         while (true) {
             const line = f_reader.takeDelimiterExclusive('\n') catch |err| switch (err) {
@@ -249,14 +248,14 @@ pub fn main(init: std.process.Init) !void {
                     }
 
                     const row_end = cursor.offset_y + (window_size.row - 1);
-                    cursor.y = if (row_end > editor_rows.len) @intCast(editor_rows.len) else row_end;
+                    cursor.y = if (row_end > editor_rows.len) editor_rows.len else row_end;
                     break :blk .down;
                 };
 
                 for (0..window_size.row) |_| cursor.move(direction, editor_rows);
             },
             .home => cursor.x = 0,
-            .end => cursor.x = if (cursor.currentRow(editor_rows)) |row| @intCast(row.len) else 0,
+            .end => cursor.x = if (cursor.currentRow(editor_rows)) |row| row.len else 0,
             .other => |byte| {
                 if (byte == ctrlKey('q')) break;
                 switch (byte) {
@@ -332,9 +331,9 @@ fn getRenderLine(allocator: mem.Allocator, line: []const u8) ![]u8 {
     return render_line.toOwnedSlice(allocator);
 }
 
-fn getCursorRenderX(line: []const u8, x: u16) u16 {
-    var render_x: u16 = 0;
-    for (0..@intCast(x)) |i| {
+fn getCursorRenderX(line: []const u8, x: usize) usize {
+    var render_x: usize = 0;
+    for (0..x) |i| {
         if (line[i] != '\t') {
             render_x += 1;
             continue;
