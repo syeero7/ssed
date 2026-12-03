@@ -6,15 +6,15 @@ const Io = std.Io;
 // TODO: duplicate
 const ctrl_seq_prefix = "\x1b[";
 
-pub const Cursor = struct {
-    x: u16 = 0,
-    y: u16 = 0,
-    offset_y: u16 = 0,
-    offset_x: u16 = 0,
-    render_x: u16 = 0,
-    stdout_writer: *Io.Writer,
+pub const WindowSize = struct { row: usize, col: usize };
 
-    pub const Position = struct { x: u16, y: u16 };
+pub const Cursor = struct {
+    x: usize = 0,
+    y: usize = 0,
+    offset_y: usize = 0,
+    offset_x: usize = 0,
+    render_x: usize = 0,
+    stdout_writer: *Io.Writer,
 
     pub const Direction = enum {
         up,
@@ -36,7 +36,7 @@ pub const Cursor = struct {
         try self.stdout_writer.writeAll(ctrl_seq_prefix ++ "?25l");
     }
 
-    pub fn scroll(self: *@This(), window_size: posix.winsize) void {
+    pub fn scroll(self: *@This(), window_size: WindowSize) void {
         if (self.y < self.offset_y) self.offset_y = self.y;
         if (self.y >= self.offset_y + window_size.row) self.offset_y = self.y - (window_size.row - 1);
 
@@ -50,7 +50,7 @@ pub const Cursor = struct {
                 if (self.y > 0) self.y -= 1;
             },
             .down => {
-                if (self.y < @as(u16, @intCast(editor_rows.len))) self.y += 1;
+                if (self.y < editor_rows.len) self.y += 1;
             },
             .left => {
                 if (self.x > 0) {
@@ -60,31 +60,29 @@ pub const Cursor = struct {
                 if (self.y > 0) {
                     self.y -= 1;
                     const row = self.currentRow(editor_rows) orelse return;
-                    self.x = @intCast(row.len);
+                    self.x = row.len;
                 }
             },
             .right => {
                 const row = self.currentRow(editor_rows) orelse return;
-                const row_length: u16 = @intCast(row.len);
-                if (self.x < row_length) {
+                if (self.x < row.len) {
                     self.x += 1;
                     return;
                 }
-                if (self.x == row_length) {
+                if (self.x == row.len) {
                     self.y += 1;
                     self.x = 0;
                 }
             },
         }
 
-        const row_length: u16 = if (self.currentRow(editor_rows)) |row| @intCast(row.len) else 0;
+        const row_length = if (self.currentRow(editor_rows)) |row| row.len else 0;
         if (self.x > row_length) self.x = row_length;
     }
 
     pub fn currentRow(self: @This(), rows: []const []const u8) ?[]const u8 {
-        const index: usize = @intCast(self.y);
-        if (index >= rows.len) return null;
-        return rows[index];
+        if (self.y >= rows.len) return null;
+        return rows[self.y];
     }
 
     /// clear from active cursor position to end of the line
@@ -139,20 +137,23 @@ pub const RawMode = struct {
     }
 };
 
-pub fn getWindowSize(writer: *Io.Writer, reader: *Io.Reader) !posix.winsize {
+pub fn getWindowSize(writer: *Io.Writer, reader: *Io.Reader) !WindowSize {
     var window_size: posix.winsize = undefined;
     const code = posix.system.ioctl(posix.STDOUT_FILENO, posix.T.IOCGWINSZ, @intFromPtr(&window_size));
     if (code == -1 or window_size.col == 0) {
         const position = try getCursorPosition(writer, reader);
-        window_size.row = position.y;
-        window_size.col = position.x;
+        window_size.row = @intCast(position.row);
+        window_size.col = @intCast(position.col);
     }
 
     window_size.row -= 2;
-    return window_size;
+    return .{
+        .row = @intCast(window_size.row),
+        .col = @intCast(window_size.col),
+    };
 }
 
-pub fn getCursorPosition(writer: *Io.Writer, reader: *Io.Reader) !Cursor.Position {
+pub fn getCursorPosition(writer: *Io.Writer, reader: *Io.Reader) !WindowSize {
     try writer.writeAll(ctrl_seq_prefix ++ "999C" ++ ctrl_seq_prefix ++ "999B"); // move cursor right 999 then cursor down 999
     try writer.writeAll(ctrl_seq_prefix ++ "6n"); // report active cursor position
     try writer.flush();
@@ -160,8 +161,9 @@ pub fn getCursorPosition(writer: *Io.Writer, reader: *Io.Reader) !Cursor.Positio
     const sequence = try reader.takeDelimiterExclusive('R');
     const sequence_rest = mem.cutPrefix(u8, sequence, ctrl_seq_prefix).?;
     const row_str, const col_str = mem.cutScalar(u8, sequence_rest, ';').?;
+
     return .{
-        .y = try std.fmt.parseInt(u16, row_str, 10),
-        .x = try std.fmt.parseInt(u16, col_str, 10),
+        .row = try std.fmt.parseInt(u16, row_str, 10),
+        .col = try std.fmt.parseInt(u16, col_str, 10),
     };
 }
