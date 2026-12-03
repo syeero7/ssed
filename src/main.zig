@@ -9,6 +9,7 @@ const term = @import("terminal.zig");
 const ctrl_seq_prefix = "\x1b[";
 const editor_version = "0.0.1"; // TODO: get version from build.zig.zon
 const editor_tab_size = 8;
+const max_input_file_size = 1024 * 1024;
 
 const Key = union(enum) {
     page_down,
@@ -53,17 +54,27 @@ pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
 
     var filename: []const u8 = undefined;
+    var file_length: u64 = 0;
+
     const file: ?Io.File = blk: {
         var iterator = init.minimal.args.iterate();
         defer iterator.deinit();
 
         if (!iterator.skip()) break :blk null;
         const path = iterator.next() orelse break :blk null;
+
+        file_length = (try Io.Dir.cwd().statFile(io, path, .{})).size;
+        if (file_length > max_input_file_size) {
+            std.log.err("file is too large. max file size is 1MB", .{});
+            return;
+        }
+
         filename = try gpa.dupe(u8, path);
         errdefer gpa.free(filename);
 
         break :blk try Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false });
     };
+
     defer if (file) |f| {
         f.close(io);
         gpa.free(filename);
