@@ -103,11 +103,7 @@ pub fn render(self: *Editor, io: Io, window_size: term.WindowSize) !void {
     for (0..window_size.row) |i| {
         const current_row_index = i + self.cursor.offset_y;
         if (!has_rows_to_draw and i == window_size.row / 2) {
-            const welcome_msg_fmt = "SSED -- version {s}\r\n";
-            const padding = (window_size.col - std.fmt.count(welcome_msg_fmt, .{editor_version})) / 2;
-            try self.cursor.clearLine();
-            try self.writer.splatByteAll(' ', padding);
-            try self.writer.print(welcome_msg_fmt, .{editor_version});
+            try self.writeWelcomeMsg(window_size.col);
             continue;
         }
 
@@ -126,27 +122,7 @@ pub fn render(self: *Editor, io: Io, window_size: term.WindowSize) !void {
         try self.writer.writeAll("\r\n");
     }
 
-    try self.writer.writeAll(ctrl_seq_prefix ++ "7m"); // switch to inverted colors
-    var status_left_buffer: [64]u8 = undefined;
-    const status_line_left = try mem.print(&status_left_buffer, " {s:<[1]} - {[2]} lines", .{
-        if (self.filename.len > 30) self.filename[0..30] else self.filename,
-        30,
-        editor_rows.len,
-    });
-
-    var status_right_buffer: [24]u8 = undefined;
-    const status_line_right = try mem.print(&status_right_buffer, "{d}/{d} ", .{ self.cursor.y + 1, editor_rows.len });
-
-    try self.cursor.clearLine();
-    try self.writer.writeAll(status_line_left);
-    const status_text_length = status_line_left.len + status_line_right.len;
-    if (window_size.col > status_text_length) try self.writer.splatByteAll(' ', window_size.col - status_text_length);
-    try self.writer.writeAll(status_line_right);
-    try self.writer.writeAll(ctrl_seq_prefix ++ "m"); // switch back to normal
-    try self.writer.writeAll("\r\n");
-
-    try self.cursor.clearLine();
-    if (self.status_msg.get(io)) |msg| try self.writer.writeAll(msg);
+    try self.writeStatusLine(io, window_size.col);
 
     try self.cursor.render();
     try self.cursor.show();
@@ -194,9 +170,37 @@ pub fn handleKeyPress(self: *Editor, key: Key, quit: *bool, window_size: term.Wi
     }
 }
 
-// fn renderStatusLine(self: *Editor) !void {}
+fn writeWelcomeMsg(self: *Editor, window_col_size: usize) !void {
+    const fmt = "SSED -- version {s}\r\n";
+    const length = std.fmt.count(fmt, .{editor_version});
+    const padding = if (window_col_size > length) (window_col_size - length) / 2 else 0;
+    try self.cursor.clearLine();
+    try self.writer.splatByteAll(' ', padding);
+    try self.writer.print(fmt, .{editor_version});
+}
 
-// fn renderStatusMsg() !void {}
+fn writeStatusLine(self: *Editor, io: Io, window_col_size: usize) !void {
+    const editor_rows = self.editor_rows;
+
+    try self.writer.writeAll(ctrl_seq_prefix ++ "7m"); // switch to inverted colors
+    var status_left_buffer: [64]u8 = undefined;
+    const filename = if (self.filename.len > 30) self.filename[0..30] else self.filename;
+    const status_line_left = try mem.print(&status_left_buffer, " {s:<[1]} - {[2]} lines", .{ filename, 30, editor_rows.len });
+
+    var status_right_buffer: [24]u8 = undefined;
+    const status_line_right = try mem.print(&status_right_buffer, "{d}/{d} ", .{ self.cursor.y + 1, editor_rows.len });
+
+    try self.cursor.clearLine();
+    try self.writer.writeAll(status_line_left);
+    const status_text_length = status_line_left.len + status_line_right.len;
+    if (window_col_size > status_text_length) try self.writer.splatByteAll(' ', window_col_size - status_text_length);
+    try self.writer.writeAll(status_line_right);
+    try self.writer.writeAll(ctrl_seq_prefix ++ "m"); // switch back to normal
+    try self.writer.writeAll("\r\n");
+
+    try self.cursor.clearLine();
+    if (self.status_msg.get(io)) |msg| try self.writer.writeAll(msg);
+}
 
 fn ctrlKey(byte: u8) u8 {
     return byte & std.ascii.control_code.us;
