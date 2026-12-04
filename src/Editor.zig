@@ -6,7 +6,6 @@ const Allocator = mem.Allocator;
 const term = @import("terminal.zig");
 const kbd = @import("keyboard.zig");
 
-const ctrl_seq_prefix = "\x1b[";
 const editor_version = "0.0.1"; // TODO: get version from build.zig.zon
 const editor_tab_size = 8;
 
@@ -41,9 +40,10 @@ writer: *Io.Writer,
 editor_rows: [][]const u8,
 render_rows: [][]const u8,
 
-cursor: term.Cursor,
 filename: []const u8,
+cursor: term.Cursor = .{},
 status_msg: StatusMsg = .init(),
+escape_code: term.EscapeCode,
 
 pub fn init(
     reader: *Io.Reader,
@@ -57,7 +57,7 @@ pub fn init(
         .writer = writer,
         .editor_rows = editor_rows,
         .render_rows = render_rows,
-        .cursor = .init(writer),
+        .escape_code = .init(writer),
         .filename = filename orelse "[No Name]",
     };
 }
@@ -71,8 +71,8 @@ pub fn deinit(self: *Editor, allocator: Allocator) void {
     allocator.free(self.editor_rows);
     allocator.free(self.render_rows);
 
-    self.writer.writeAll(ctrl_seq_prefix ++ "2J") catch {}; // clear the screen
-    self.cursor.reset() catch {};
+    self.escape_code.clearScreen() catch {};
+    self.escape_code.resetCursor() catch {};
     self.writer.flush() catch {};
 }
 
@@ -83,8 +83,8 @@ pub fn render(self: *Editor, io: Io, window_size: term.WindowSize) !void {
 
     self.cursor.render_x = if (self.cursor.currentRow(editor_rows)) |row| getCursorRenderX(row, self.cursor.x) else self.cursor.x;
     self.cursor.scroll(window_size);
-    try self.cursor.hide();
-    try self.cursor.reset();
+    try self.escape_code.hideCursor();
+    try self.escape_code.resetCursor();
 
     for (0..window_size.row) |i| {
         const current_row_index = i + self.cursor.offset_y;
@@ -93,7 +93,8 @@ pub fn render(self: *Editor, io: Io, window_size: term.WindowSize) !void {
             continue;
         }
 
-        try self.cursor.clearLine();
+        try self.escape_code.clearLine();
+
         if (has_rows_to_draw and current_row_index < render_rows.len) {
             const current_row = render_rows[current_row_index];
             if (current_row.len > self.cursor.offset_x) {
@@ -110,8 +111,11 @@ pub fn render(self: *Editor, io: Io, window_size: term.WindowSize) !void {
 
     try self.writeStatusLine(io, window_size.col);
 
-    try self.cursor.render();
-    try self.cursor.show();
+    try self.escape_code.setCursor(
+        (self.cursor.y - self.cursor.offset_y) + 1,
+        (self.cursor.render_x - self.cursor.offset_x) + 1,
+    );
+    try self.escape_code.showCursor();
     try self.writer.flush();
 }
 
@@ -160,7 +164,8 @@ fn writeWelcomeMsg(self: *Editor, window_col_size: usize) !void {
     const fmt = "SSED -- version {s}\r\n";
     const length = std.fmt.count(fmt, .{editor_version});
     const padding = if (window_col_size > length) (window_col_size - length) / 2 else 0;
-    try self.cursor.clearLine();
+
+    try self.escape_code.clearLine();
     try self.writer.splatByteAll(' ', padding);
     try self.writer.print(fmt, .{editor_version});
 }
@@ -168,7 +173,7 @@ fn writeWelcomeMsg(self: *Editor, window_col_size: usize) !void {
 fn writeStatusLine(self: *Editor, io: Io, window_col_size: usize) !void {
     const editor_rows = self.editor_rows;
 
-    try self.writer.writeAll(ctrl_seq_prefix ++ "7m"); // switch to inverted colors
+    try self.escape_code.invertColor();
     var status_left_buffer: [64]u8 = undefined;
     const filename = if (self.filename.len > 30) self.filename[0..30] else self.filename;
     const status_line_left = try mem.print(&status_left_buffer, " {s:<[1]} - {[2]} lines", .{ filename, 30, editor_rows.len });
@@ -176,15 +181,15 @@ fn writeStatusLine(self: *Editor, io: Io, window_col_size: usize) !void {
     var status_right_buffer: [24]u8 = undefined;
     const status_line_right = try mem.print(&status_right_buffer, "{d}/{d} ", .{ self.cursor.y + 1, editor_rows.len });
 
-    try self.cursor.clearLine();
+    try self.escape_code.clearLine();
     try self.writer.writeAll(status_line_left);
     const status_text_length = status_line_left.len + status_line_right.len;
     if (window_col_size > status_text_length) try self.writer.splatByteAll(' ', window_col_size - status_text_length);
     try self.writer.writeAll(status_line_right);
-    try self.writer.writeAll(ctrl_seq_prefix ++ "m"); // switch back to normal
+    try self.escape_code.resetColor();
     try self.writer.writeAll("\r\n");
 
-    try self.cursor.clearLine();
+    try self.escape_code.clearLine();
     if (self.status_msg.get(io)) |msg| try self.writer.writeAll(msg);
 }
 
