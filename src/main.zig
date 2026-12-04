@@ -4,6 +4,7 @@ const Io = std.Io;
 
 const Editor = @import("Editor.zig");
 const term = @import("terminal.zig");
+const kbd = @import("keyboard.zig");
 
 const max_input_file_size = 1024 * 1024;
 
@@ -70,7 +71,7 @@ pub fn main(init: std.process.Init) !void {
 
     var quit = false;
     while (!quit) {
-        const key = readKey(reader) catch |err| switch (err) {
+        const key = kbd.readKey(reader) catch |err| switch (err) {
             error.EndOfStream => continue,
             else => return err,
         };
@@ -78,45 +79,6 @@ pub fn main(init: std.process.Init) !void {
         editor.handleKeyPress(key, &quit, window_size);
         try editor.render(io, window_size);
     }
-}
-
-fn readKey(reader: *Io.Reader) !Editor.Key {
-    const @"1st_byte" = try reader.takeByte();
-    if (@"1st_byte" != '\x1b') return .{ .other = @"1st_byte" };
-
-    const @"2nd_byte" = try reader.takeByte();
-    const @"3rd_byte" = try reader.takeByte();
-
-    switch (@"2nd_byte") {
-        'O' => switch (@"3rd_byte") {
-            'H' => return .home,
-            'F' => return .end,
-            else => {},
-        },
-        '[' => switch (@"3rd_byte") {
-            '0'...'9' => {
-                const @"4th_byte" = try reader.takeByte();
-                if (@"4th_byte" == '~') switch (@"3rd_byte") {
-                    '5' => return .page_up,
-                    '6' => return .page_down,
-                    '3' => return .delete,
-                    '1', '7' => return .home,
-                    '4', '8' => return .end,
-                    else => {},
-                };
-            },
-            'A' => return .arrow_up,
-            'B' => return .arrow_down,
-            'C' => return .arrow_right,
-            'D' => return .arrow_left,
-            'H' => return .home,
-            'F' => return .end,
-            else => {},
-        },
-        else => {},
-    }
-
-    return .escape;
 }
 
 const editor_tab_size = 8;

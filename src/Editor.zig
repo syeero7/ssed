@@ -4,27 +4,13 @@ const Io = std.Io;
 const Allocator = mem.Allocator;
 
 const term = @import("terminal.zig");
+const kbd = @import("keyboard.zig");
 
 const ctrl_seq_prefix = "\x1b[";
 const editor_version = "0.0.1"; // TODO: get version from build.zig.zon
 const editor_tab_size = 8;
 
 const Editor = @This();
-
-pub const Key = union(enum) {
-    page_down,
-    page_up,
-    home,
-    end,
-    delete,
-    backspace,
-    escape,
-    arrow_up,
-    arrow_down,
-    arrow_left,
-    arrow_right,
-    other: u8,
-};
 
 const StatusMsg = struct {
     buffer: [80]u8 = undefined,
@@ -129,7 +115,7 @@ pub fn render(self: *Editor, io: Io, window_size: term.WindowSize) !void {
     try self.writer.flush();
 }
 
-pub fn handleKeyPress(self: *Editor, key: Key, quit: *bool, window_size: term.WindowSize) void {
+pub fn handleKeyPress(self: *Editor, key: kbd.Key, quit: *bool, window_size: term.WindowSize) void {
     const editor_rows = self.editor_rows;
 
     switch (key) {
@@ -154,7 +140,7 @@ pub fn handleKeyPress(self: *Editor, key: Key, quit: *bool, window_size: term.Wi
         .home => self.cursor.x = 0,
         .end => self.cursor.x = if (self.cursor.currentRow(editor_rows)) |row| row.len else 0,
         .other => |byte| {
-            if (byte == ctrlKey('q')) {
+            if (kbd.isCtrl('q', byte)) {
                 quit.* = true;
                 return;
             }
@@ -200,10 +186,6 @@ fn writeStatusLine(self: *Editor, io: Io, window_col_size: usize) !void {
 
     try self.cursor.clearLine();
     if (self.status_msg.get(io)) |msg| try self.writer.writeAll(msg);
-}
-
-fn ctrlKey(byte: u8) u8 {
-    return byte & std.ascii.control_code.us;
 }
 
 fn getCursorRenderX(line: []const u8, x: usize) usize {
