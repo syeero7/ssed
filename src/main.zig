@@ -12,7 +12,7 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
 
-    var filename: []const u8 = undefined;
+    var filename: ?[]const u8 = null;
     var file_length: u64 = 0;
     const file: ?Io.File = blk: {
         var iterator = init.minimal.args.iterate();
@@ -28,14 +28,14 @@ pub fn main(init: std.process.Init) !void {
         }
 
         filename = try gpa.dupe(u8, path);
-        errdefer gpa.free(filename);
+        errdefer gpa.free(filename.?);
 
         break :blk try Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false });
     };
 
     defer if (file) |f| {
         f.close(io);
-        gpa.free(filename);
+        gpa.free(filename.?);
     };
 
     // TODO:
@@ -62,12 +62,12 @@ pub fn main(init: std.process.Init) !void {
 
     // FIXME: without a file row slices are undefined.
     // TODO: use a better data structure to store text. (gap buffer, rope)
-    const editor_rows, const render_rows = try fileToEditorRows(io, gpa, file.?, window_size);
-    var editor = Editor.init(reader, writer, editor_rows, render_rows, filename);
+    const editor_rows = try fileToEditorRows(io, gpa, file.?, window_size);
+    var editor = Editor.init(reader, writer, editor_rows, filename);
     defer editor.deinit(gpa);
 
     try editor.status_msg.set(io, "help: Ctrl-Q to quit", .{});
-    try editor.render(io, window_size);
+    try editor.render(io, gpa, window_size);
 
     var quit = false;
     while (!quit) {
@@ -77,26 +77,8 @@ pub fn main(init: std.process.Init) !void {
         };
 
         editor.handleKeyPress(key, &quit, window_size);
-        try editor.render(io, window_size);
+        try editor.render(io, gpa, window_size);
     }
-}
-
-const editor_tab_size = 8;
-fn getRenderLine(allocator: mem.Allocator, line: []const u8) ![]u8 {
-    var render_line: std.ArrayList(u8) = try .initCapacity(allocator, line.len);
-    errdefer render_line.deinit(allocator);
-
-    for (line) |byte| {
-        if (byte != '\t') {
-            try render_line.append(allocator, byte);
-            continue;
-        }
-
-        try render_line.append(allocator, ' ');
-        while (render_line.items.len % editor_tab_size != 0) try render_line.append(allocator, ' ');
-    }
-
-    return render_line.toOwnedSlice(allocator);
 }
 
 fn fileToEditorRows(
@@ -104,16 +86,13 @@ fn fileToEditorRows(
     gpa: mem.Allocator,
     file: Io.File,
     window_size: term.WindowSize,
-) !struct { [][]const u8, [][]const u8 } {
+) ![][]const u8 {
     var buffer: [1024]u8 = undefined;
     var file_reader = file.reader(io, &buffer);
     const reader = &file_reader.interface;
 
     var row_list: std.ArrayList([]const u8) = .empty;
     errdefer row_list.deinit(gpa);
-
-    var render_list: std.ArrayList([]const u8) = .empty;
-    errdefer render_list.deinit(gpa);
 
     const max_columns = window_size.col * 2;
 
@@ -126,10 +105,6 @@ fn fileToEditorRows(
                 };
                 errdefer gpa.free(truncated_line);
                 try row_list.append(gpa, truncated_line);
-
-                const render_line = try getRenderLine(gpa, truncated_line);
-                errdefer gpa.free(render_line);
-                try render_list.append(gpa, render_line);
                 continue;
             },
             error.EndOfStream => break,
@@ -140,14 +115,7 @@ fn fileToEditorRows(
         const line_copy = try gpa.dupe(u8, mem.trimEnd(u8, line, "\r"));
         errdefer gpa.free(line_copy);
         try row_list.append(gpa, line_copy);
-
-        const render_line = try getRenderLine(gpa, line_copy);
-        errdefer gpa.free(render_line);
-        try render_list.append(gpa, render_line);
     }
 
-    const editor_rows = try row_list.toOwnedSlice(gpa);
-    errdefer gpa.free(editor_rows);
-    const render_rows = try render_list.toOwnedSlice(gpa);
-    return .{ editor_rows, render_rows };
+    return row_list.toOwnedSlice(gpa);
 }
