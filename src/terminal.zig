@@ -3,107 +3,68 @@ const posix = std.posix;
 const mem = std.mem;
 const Io = std.Io;
 
-// TODO: duplicate
-const ctrl_seq_prefix = "\x1b[";
+pub const WindowSize = struct { row: usize, col: usize };
 
-pub const Cursor = struct {
-    x: u16 = 0,
-    y: u16 = 0,
-    offset_y: u16 = 0,
-    offset_x: u16 = 0,
-    render_x: u16 = 0,
-    stdout_writer: *Io.Writer,
+pub const EscapeCode = struct {
+    pub const control_sequence_introducer = "\x1b[";
 
-    pub const Position = struct { x: u16, y: u16 };
-
-    pub const Direction = enum {
-        up,
-        down,
-        left,
-        right,
-    };
+    writer: *Io.Writer,
 
     /// methods doesn't call stdout_writer.flush()
-    pub fn init(stdout_writer: *Io.Writer) @This() {
-        return .{ .stdout_writer = stdout_writer };
+    pub fn init(stdout_writer: *Io.Writer) EscapeCode {
+        return .{ .writer = stdout_writer };
     }
 
-    pub fn show(self: @This()) !void {
-        try self.stdout_writer.writeAll(ctrl_seq_prefix ++ "?25h");
+    pub fn showCursor(self: @This()) !void {
+        try self.innerWrite("?25h");
     }
 
-    pub fn hide(self: @This()) !void {
-        try self.stdout_writer.writeAll(ctrl_seq_prefix ++ "?25l");
+    pub fn hideCursor(self: @This()) !void {
+        try self.innerWrite("?25l");
     }
 
-    pub fn scroll(self: *@This(), window_size: posix.winsize) void {
-        if (self.y < self.offset_y) self.offset_y = self.y;
-        if (self.y >= self.offset_y + window_size.row) self.offset_y = self.y - (window_size.row - 1);
-
-        if (self.x < self.offset_x) self.offset_x = self.render_x;
-        if (self.x >= self.offset_x + window_size.col) self.offset_x = self.render_x - (window_size.col - 1);
-    }
-
-    pub fn move(self: *@This(), direction: Direction, editor_rows: []const []const u8) void {
-        switch (direction) {
-            .up => {
-                if (self.y > 0) self.y -= 1;
-            },
-            .down => {
-                if (self.y < @as(u16, @intCast(editor_rows.len))) self.y += 1;
-            },
-            .left => {
-                if (self.x > 0) {
-                    self.x -= 1;
-                    return;
-                }
-                if (self.y > 0) {
-                    self.y -= 1;
-                    const row = self.currentRow(editor_rows) orelse return;
-                    self.x = @intCast(row.len);
-                }
-            },
-            .right => {
-                const row = self.currentRow(editor_rows) orelse return;
-                const row_length: u16 = @intCast(row.len);
-                if (self.x < row_length) {
-                    self.x += 1;
-                    return;
-                }
-                if (self.x == row_length) {
-                    self.y += 1;
-                    self.x = 0;
-                }
-            },
-        }
-
-        const row_length: u16 = if (self.currentRow(editor_rows)) |row| @intCast(row.len) else 0;
-        if (self.x > row_length) self.x = row_length;
-    }
-
-    pub fn currentRow(self: @This(), rows: []const []const u8) ?[]const u8 {
-        const index: usize = @intCast(self.y);
-        if (index >= rows.len) return null;
-        return rows[index];
-    }
-
-    /// clear from active cursor position to end of the line
     pub fn clearLine(self: @This()) !void {
-        try self.stdout_writer.writeAll(ctrl_seq_prefix ++ "K");
+        try self.innerWrite("K");
     }
 
-    pub fn render(self: @This()) !void {
-        var buffer: [24]u8 = undefined;
-        const sequence = try mem.print(&buffer, ctrl_seq_prefix ++ "{d};{d}H", .{
-            (self.y - self.offset_y) + 1,
-            (self.render_x - self.offset_x) + 1,
-        });
-        try self.stdout_writer.writeAll(sequence);
+    pub fn clearScreen(self: @This()) !void {
+        try self.innerWrite("2J");
     }
 
-    ///  reposition the cursor at top left corner
-    pub fn reset(self: @This()) !void {
-        try self.stdout_writer.writeAll(ctrl_seq_prefix ++ "H");
+    pub fn resetCursor(self: @This()) !void {
+        try self.innerWrite("H");
+    }
+
+    pub fn setCursor(self: @This(), cursor_y: usize, cursor_x: usize) !void {
+        try self.innerPrint("{d};{d}H", .{ cursor_y, cursor_x });
+    }
+
+    pub fn cursorRight(self: @This(), cursor_x: usize) !void {
+        try self.innerPrint("{d}C", .{cursor_x});
+    }
+
+    pub fn cursorDown(self: @This(), cursor_y: usize) !void {
+        try self.innerPrint("{d}B", .{cursor_y});
+    }
+
+    pub fn reportCursorPosition(self: @This()) !void {
+        try self.innerWrite("6n");
+    }
+
+    pub fn invertColor(self: @This()) !void {
+        try self.innerWrite("7m");
+    }
+
+    pub fn resetColor(self: @This()) !void {
+        try self.innerWrite("m");
+    }
+
+    fn innerPrint(self: @This(), comptime seq_suffix_fmt: []const u8, args: anytype) !void {
+        try self.writer.print(control_sequence_introducer ++ seq_suffix_fmt, args);
+    }
+
+    fn innerWrite(self: @This(), comptime seq_suffix: []const u8) !void {
+        try self.writer.writeAll(control_sequence_introducer ++ seq_suffix);
     }
 };
 
@@ -139,29 +100,35 @@ pub const RawMode = struct {
     }
 };
 
-pub fn getWindowSize(writer: *Io.Writer, reader: *Io.Reader) !posix.winsize {
+pub fn getWindowSize(writer: *Io.Writer, reader: *Io.Reader) !WindowSize {
     var window_size: posix.winsize = undefined;
     const code = posix.system.ioctl(posix.STDOUT_FILENO, posix.T.IOCGWINSZ, @intFromPtr(&window_size));
     if (code == -1 or window_size.col == 0) {
         const position = try getCursorPosition(writer, reader);
-        window_size.row = position.y;
-        window_size.col = position.x;
+        window_size.row = @intCast(position.row);
+        window_size.col = @intCast(position.col);
     }
 
     window_size.row -= 2;
-    return window_size;
+    return .{
+        .row = @intCast(window_size.row),
+        .col = @intCast(window_size.col),
+    };
 }
 
-pub fn getCursorPosition(writer: *Io.Writer, reader: *Io.Reader) !Cursor.Position {
-    try writer.writeAll(ctrl_seq_prefix ++ "999C" ++ ctrl_seq_prefix ++ "999B"); // move cursor right 999 then cursor down 999
-    try writer.writeAll(ctrl_seq_prefix ++ "6n"); // report active cursor position
+pub fn getCursorPosition(writer: *Io.Writer, reader: *Io.Reader) !WindowSize {
+    const escape_code = EscapeCode.init(writer);
+    try escape_code.cursorRight(999);
+    try escape_code.cursorDown(999);
+    try escape_code.reportCursorPosition();
     try writer.flush();
 
     const sequence = try reader.takeDelimiterExclusive('R');
-    const sequence_rest = mem.cutPrefix(u8, sequence, ctrl_seq_prefix).?;
-    const row_str, const col_str = mem.cutScalar(u8, sequence_rest, ';').?;
+    const seq_suffix = mem.cutPrefix(u8, sequence, EscapeCode.control_sequence_introducer).?;
+    const row_str, const col_str = mem.cutScalar(u8, seq_suffix, ';').?;
+
     return .{
-        .y = try std.fmt.parseInt(u16, row_str, 10),
-        .x = try std.fmt.parseInt(u16, col_str, 10),
+        .row = try std.fmt.parseInt(u16, row_str, 10),
+        .col = try std.fmt.parseInt(u16, col_str, 10),
     };
 }
