@@ -68,8 +68,8 @@ pub fn moveGap(self: *GapBuffer, position: usize) void {
 }
 
 pub fn toSlice(self: GapBuffer, buffer: []u8) usize {
-    const prefix = self.buffer[0..self.gap_start];
-    const suffix = self.buffer[self.gap_end..];
+    const prefix = self.getPrefix();
+    const suffix = self.getSuffix();
     const len = prefix.len + suffix.len;
 
     @memcpy(buffer[0..prefix.len], prefix);
@@ -89,7 +89,7 @@ pub fn insert(self: *GapBuffer, allocator: Allocator, bytes: []const u8, positio
 }
 
 /// insert byte at gap_start
-pub fn insertByte(self: *GapBuffer, allocator: Allocator, byte: u8) !void {
+fn insertByte(self: *GapBuffer, allocator: Allocator, byte: u8) !void {
     if (self.gap_start == self.gap_end) try self.grow(allocator);
     self.buffer[self.gap_start] = byte;
     self.gap_start += 1;
@@ -101,6 +101,14 @@ pub fn delete(self: *GapBuffer, count: usize) void {
 
 pub fn length(self: GapBuffer) usize {
     return self.gap_start + (self.buffer.len - self.gap_end);
+}
+
+pub fn getPrefix(self: GapBuffer) []const u8 {
+    return self.buffer[0..self.gap_start];
+}
+
+pub fn getSuffix(self: GapBuffer) []const u8 {
+    return self.buffer[self.gap_end..];
 }
 
 pub fn deinit(self: *GapBuffer, allocator: Allocator) void {
