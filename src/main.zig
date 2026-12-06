@@ -2,6 +2,7 @@ const std = @import("std");
 const mem = std.mem;
 const Io = std.Io;
 
+const GapBuffer = @import("GapBuffer.zig");
 const Editor = @import("Editor.zig");
 const term = @import("terminal.zig");
 const kbd = @import("keyboard.zig");
@@ -38,9 +39,6 @@ pub fn main(init: std.process.Init) !void {
         gpa.free(filename.?);
     };
 
-    // TODO:
-    if (file == null) return error.FileRequired;
-
     const stdin = Io.File.stdin();
     defer stdin.close(io);
 
@@ -60,10 +58,10 @@ pub fn main(init: std.process.Init) !void {
 
     const window_size = try term.getWindowSize(writer, reader);
 
-    // FIXME: without a file row slices are undefined.
-    // TODO: use a better data structure to store text. (gap buffer, rope)
-    const editor_rows = try fileToEditorRows(io, gpa, file.?, window_size);
-    var editor = Editor.init(reader, writer, editor_rows, filename);
+    var gap_buffer: GapBuffer = if (file) |f| try .fromFile(io, gpa, f, file_length) else try .init(gpa, 1024);
+    defer gap_buffer.deinit(gpa);
+
+    var editor = Editor.init(reader, writer, &gap_buffer, filename);
     defer editor.deinit(gpa);
 
     try editor.status_msg.set(io, "help: Ctrl-Q to quit", .{});
@@ -79,43 +77,4 @@ pub fn main(init: std.process.Init) !void {
         editor.handleKeyPress(key, &quit, window_size);
         try editor.render(io, gpa, window_size);
     }
-}
-
-fn fileToEditorRows(
-    io: Io,
-    gpa: mem.Allocator,
-    file: Io.File,
-    window_size: term.WindowSize,
-) ![][]const u8 {
-    var buffer: [1024]u8 = undefined;
-    var file_reader = file.reader(io, &buffer);
-    const reader = &file_reader.interface;
-
-    var row_list: std.ArrayList([]const u8) = .empty;
-    errdefer row_list.deinit(gpa);
-
-    const max_columns = window_size.col * 2;
-
-    while (true) {
-        const line = reader.takeDelimiterExclusive('\n') catch |err| switch (err) {
-            error.StreamTooLong => {
-                const truncated_line = reader.readAllocShort(gpa, max_columns) catch |err2| switch (err2) {
-                    error.EndOfStream => break,
-                    else => return err2,
-                };
-                errdefer gpa.free(truncated_line);
-                try row_list.append(gpa, truncated_line);
-                continue;
-            },
-            error.EndOfStream => break,
-            else => return err,
-        };
-
-        reader.toss(1);
-        const line_copy = try gpa.dupe(u8, mem.trimEnd(u8, line, "\r"));
-        errdefer gpa.free(line_copy);
-        try row_list.append(gpa, line_copy);
-    }
-
-    return row_list.toOwnedSlice(gpa);
 }

@@ -3,6 +3,7 @@ const mem = std.mem;
 const Io = std.Io;
 const Allocator = mem.Allocator;
 
+const GapBuffer = @import("GapBuffer.zig");
 const term = @import("terminal.zig");
 const kbd = @import("keyboard.zig");
 
@@ -44,14 +45,13 @@ const StatusMsg = struct {
 reader: *Io.Reader,
 writer: *Io.Writer,
 
-editor_rows: [][]const u8,
-
 cursor_x: usize = 0,
 cursor_y: usize = 0,
 cursor_offset_y: usize = 0,
 cursor_offset_x: usize = 0,
 cursor_render_x: usize = 0,
 
+gap_buffer: *GapBuffer,
 total_rows: usize = 0,
 cursor_row: []const u8,
 
@@ -63,23 +63,24 @@ render_buffer: ?std.ArrayList(u8) = null,
 pub fn init(
     reader: *Io.Reader,
     writer: *Io.Writer,
-    editor_rows: [][]const u8,
+    gap_buffer: *GapBuffer,
     filename: ?[]const u8,
 ) Editor {
+    const prefix = gap_buffer.getPrefix();
+    const first_line_end = mem.findScalar(u8, prefix, '\n') orelse prefix.len;
+
     return .{
         .reader = reader,
         .writer = writer,
-        .editor_rows = editor_rows,
+        .gap_buffer = gap_buffer,
         .escape_code = .init(writer),
-        .cursor_row = if (editor_rows.len > 0) editor_rows[0] else undefined,
+        .cursor_row = prefix[0..first_line_end],
         .filename = filename,
     };
 }
 
 pub fn deinit(self: *Editor, allocator: Allocator) void {
     if (self.render_buffer != null) self.render_buffer.?.deinit(allocator);
-    for (self.editor_rows) |row| allocator.free(row);
-    allocator.free(self.editor_rows);
 
     self.escape_code.clearScreen() catch {};
     self.escape_code.resetCursor() catch {};
@@ -87,13 +88,16 @@ pub fn deinit(self: *Editor, allocator: Allocator) void {
 }
 
 pub fn render(self: *Editor, io: Io, allocator: Allocator, window_size: term.WindowSize) !void {
-    const editor_rows = self.editor_rows;
-    const has_rows_to_draw = self.editor_rows.len > 0 and self.filename != null;
+    const prefix = self.gap_buffer.getPrefix();
+    const suffix = self.gap_buffer.getSuffix();
+    const has_rows_to_draw = (prefix.len > 0 or suffix.len > 0) and self.filename != null;
 
     self.scroll(window_size);
     try self.escape_code.hideCursor();
     try self.escape_code.resetCursor();
 
+    // TODO: soft wrap lines
+    // TODO: show line numbers
     for (0..window_size.row) |i| {
         const row_index = i + self.cursor_offset_y;
         if (!has_rows_to_draw and i == window_size.row / 2) {
@@ -233,7 +237,7 @@ fn writeWelcomeMsg(self: *Editor, window_col_size: usize) !void {
 
 fn writeStatusLine(self: *Editor, io: Io, window_col_size: usize) !void {
     const editor_rows = self.editor_rows;
-
+    // TODO: show current and max columns
     try self.escape_code.invertColor();
     var status_left_buffer: [64]u8 = undefined;
     const filename = if (self.filename) |filename| if (filename.len > 30) filename[0..30] else filename else "[No Name]";
