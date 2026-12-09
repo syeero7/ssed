@@ -73,7 +73,7 @@ pub fn init(
     try line_starts.append(allocator, 0);
     for (0..buffer_length) |index| {
         if (gap_buffer.charAt(index) != '\n') continue;
-        if (buffer_length > 0 and index == buffer_length - 1) break;
+        if (index == buffer_length - 1) break;
         try line_starts.append(allocator, index + 1);
     }
 
@@ -88,7 +88,7 @@ pub fn init(
 }
 
 pub fn deinit(self: *Editor, allocator: Allocator) void {
-    if (self.render_buffer != null) self.render_buffer.?.deinit(allocator);
+    if (self.render_buffer) |*buf| buf.deinit(allocator);
     self.line_starts.deinit(allocator);
 
     self.escape_code.clearScreen() catch {};
