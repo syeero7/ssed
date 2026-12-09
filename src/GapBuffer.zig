@@ -114,6 +114,11 @@ pub fn getSuffix(self: GapBuffer) []const u8 {
     return self.buffer[self.gap_end..];
 }
 
+pub fn charAt(self: GapBuffer, index: usize) u8 {
+    const i = if (index < self.gap_start) index else index + (self.gap_end - self.gap_start);
+    return self.buffer[i];
+}
+
 pub fn deinit(self: *GapBuffer, allocator: Allocator) void {
     allocator.free(self.buffer);
     self.* = undefined;
@@ -142,6 +147,7 @@ test GapBuffer {
         var buffer: [64]u8 = undefined;
         const len = gap_buffer.toSlice(&buffer);
 
+        try testing.expectEqual(gap_buffer.charAt(3), 't');
         try testing.expectEqualStrings(bytes, buffer[0..len]);
         try testing.expectEqual(cursor, gap_buffer.gap_start);
     }
@@ -171,6 +177,7 @@ test GapBuffer {
 
         try testing.expectEqualStrings(text[0..60], buffer[0..len]);
         try testing.expectEqual(cursor, gap_buffer.gap_start);
+        try testing.expectEqual(gap_buffer.charAt(44), 'I');
     }
 
     {
@@ -182,6 +189,7 @@ test GapBuffer {
         var buffer: [64]u8 = undefined;
         _ = gap_buffer.toSlice(&buffer);
 
+        try testing.expectEqual(gap_buffer.charAt(44), 'I');
         try testing.expectEqualStrings(text[0..60] ++ bytes, buffer[0..]);
         try testing.expectEqual(cursor, gap_buffer.gap_start);
 
