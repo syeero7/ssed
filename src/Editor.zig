@@ -52,8 +52,7 @@ cursor_offset_x: usize = 0,
 cursor_render_x: usize = 0,
 
 gap_buffer: *GapBuffer,
-total_rows: usize = 0,
-cursor_row: []const u8,
+line_starts: std.ArrayList(usize),
 
 filename: ?[]const u8 = null,
 status_msg: StatusMsg = .init(),
@@ -61,26 +60,36 @@ escape_code: term.EscapeCode,
 render_buffer: ?std.ArrayList(u8) = null,
 
 pub fn init(
+    allocator: Allocator,
     reader: *Io.Reader,
     writer: *Io.Writer,
     gap_buffer: *GapBuffer,
     filename: ?[]const u8,
-) Editor {
-    const prefix = gap_buffer.getPrefix();
-    const first_line_end = mem.findScalar(u8, prefix, '\n') orelse prefix.len;
+) !Editor {
+    const buffer_length = gap_buffer.length();
+    var line_starts: std.ArrayList(usize) = .empty;
+    errdefer line_starts.deinit(allocator);
+
+    try line_starts.append(allocator, 0);
+    for (0..buffer_length) |index| {
+        if (gap_buffer.charAt(index) != '\n') continue;
+        if (buffer_length > 0 and index == buffer_length - 1) break;
+        try line_starts.append(allocator, index + 1);
+    }
 
     return .{
         .reader = reader,
         .writer = writer,
         .gap_buffer = gap_buffer,
         .escape_code = .init(writer),
-        .cursor_row = prefix[0..first_line_end],
+        .line_starts = line_starts,
         .filename = filename,
     };
 }
 
 pub fn deinit(self: *Editor, allocator: Allocator) void {
     if (self.render_buffer != null) self.render_buffer.?.deinit(allocator);
+    self.line_starts.deinit(allocator);
 
     self.escape_code.clearScreen() catch {};
     self.escape_code.resetCursor() catch {};
@@ -88,26 +97,25 @@ pub fn deinit(self: *Editor, allocator: Allocator) void {
 }
 
 pub fn render(self: *Editor, io: Io, allocator: Allocator, window_size: term.WindowSize) !void {
-    const prefix = self.gap_buffer.getPrefix();
-    const suffix = self.gap_buffer.getSuffix();
-    const has_rows_to_draw = (prefix.len > 0 or suffix.len > 0) and self.filename != null;
-
     self.scroll(window_size);
     try self.escape_code.hideCursor();
     try self.escape_code.resetCursor();
 
-    // TODO: soft wrap lines
     // TODO: show line numbers
+
+    const has_text_to_render = self.filename != null and self.gap_buffer.length() > 0;
+    const line_starts = self.line_starts.items;
+
     for (0..window_size.row) |i| {
         const row_index = i + self.cursor_offset_y;
-        if (!has_rows_to_draw and i == window_size.row / 2) {
+        if (!has_text_to_render and i == window_size.row / 2) {
             try self.writeWelcomeMsg(window_size.col);
             continue;
         }
 
         try self.escape_code.clearLine();
-        if (has_rows_to_draw and row_index < editor_rows.len) {
-            try self.writeRow(allocator, editor_rows[row_index], window_size.col);
+        if (has_text_to_render and row_index < line_starts.len) {
+            try self.writeRow(allocator, row_index, window_size.col);
         } else {
             try self.writer.writeByte('~');
         }
@@ -126,29 +134,26 @@ pub fn render(self: *Editor, io: Io, allocator: Allocator, window_size: term.Win
 }
 
 pub fn handleKeyPress(self: *Editor, key: kbd.Key, quit: *bool, window_size: term.WindowSize) void {
-    const editor_rows = self.editor_rows;
-
     switch (key) {
         .arrow_left => self.move(.left),
         .arrow_down => self.move(.down),
         .arrow_up => self.move(.up),
         .arrow_right => self.move(.right),
         .page_up, .page_down => {
-            const direction: CursorDirection = blk: {
-                if (key == .page_up) {
-                    self.cursor_y = self.cursor_offset_y;
-                    break :blk .up;
-                }
-
+            const direction: CursorDirection = if (key == .page_up) blk: {
+                self.cursor_y = self.cursor_offset_y;
+                break :blk .up;
+            } else blk: {
                 const row_end = self.cursor_offset_y + (window_size.row - 1);
-                self.cursor_y = if (row_end > editor_rows.len) editor_rows.len else row_end;
+                const line_count = self.line_starts.items.len;
+                self.cursor_y = if (row_end > line_count) line_count else row_end;
                 break :blk .down;
             };
 
             for (0..window_size.row) |_| self.move(direction);
         },
         .home => self.cursor_x = 0,
-        .end => self.cursor_x = if (self.getCursorRow()) |row| row.len else 0,
+        .end => self.cursor_x = self.getCursorLineLength(),
         .other => |byte| {
             if (kbd.isCtrl('q', byte)) {
                 quit.* = true;
@@ -166,14 +171,18 @@ pub fn handleKeyPress(self: *Editor, key: kbd.Key, quit: *bool, window_size: ter
     }
 }
 
-fn writeRow(self: *Editor, allocator: Allocator, row: []const u8, window_col_size: usize) !void {
+fn writeRow(self: *Editor, allocator: Allocator, row_index: usize, window_col_size: usize) !void {
     var len: usize = 0;
     var buffer: [256]u8 = undefined;
     var should_clear_heap_buffer = false;
     const buffer_to_use: enum { stack, heap } = .stack;
+    const start, const end = self.getLineOffsets(row_index);
     defer if (should_clear_heap_buffer) self.render_buffer.?.clearRetainingCapacity();
 
-    for (row) |byte| {
+    for (start..end) |index| {
+        const byte = self.gap_buffer.charAt(index);
+        if (byte == '\r' or byte == '\n') continue;
+
         sw: switch (buffer_to_use) {
             .heap => {
                 if (self.render_buffer == null) self.render_buffer = try .initCapacity(allocator, buffer.len);
@@ -236,15 +245,15 @@ fn writeWelcomeMsg(self: *Editor, window_col_size: usize) !void {
 }
 
 fn writeStatusLine(self: *Editor, io: Io, window_col_size: usize) !void {
-    const editor_rows = self.editor_rows;
+    const line_count = self.line_starts.items.len;
     // TODO: show current and max columns
     try self.escape_code.invertColor();
     var status_left_buffer: [64]u8 = undefined;
     const filename = if (self.filename) |filename| if (filename.len > 30) filename[0..30] else filename else "[No Name]";
-    const status_line_left = try mem.print(&status_left_buffer, " {s:<[1]} - {[2]} lines", .{ filename, 30, editor_rows.len });
+    const status_line_left = try mem.print(&status_left_buffer, " {s:<[1]} - {[2]} lines", .{ filename, 30, line_count });
 
     var status_right_buffer: [24]u8 = undefined;
-    const status_line_right = try mem.print(&status_right_buffer, "{d}/{d} ", .{ self.cursor_y + 1, editor_rows.len });
+    const status_line_right = try mem.print(&status_right_buffer, "{d}/{d} ", .{ self.cursor_y + 1, line_count });
 
     try self.escape_code.clearLine();
     try self.writer.writeAll(status_line_left);
@@ -271,13 +280,13 @@ fn scroll(self: *Editor, window_size: term.WindowSize) void {
 }
 
 fn move(self: *Editor, direction: CursorDirection) void {
-    const editor_rows = self.editor_rows;
+    const line_count = self.line_starts.items.len;
     switch (direction) {
         .up => {
             if (self.cursor_y > 0) self.cursor_y -= 1;
         },
         .down => {
-            if (self.cursor_y < editor_rows.len) self.cursor_y += 1;
+            if (self.cursor_y < line_count) self.cursor_y += 1;
         },
         .left => {
             if (self.cursor_x > 0) {
@@ -287,41 +296,51 @@ fn move(self: *Editor, direction: CursorDirection) void {
 
             if (self.cursor_y > 0) {
                 self.cursor_y -= 1;
-                self.cursor_x = if (self.getCursorRow()) |row| row.len else return;
+                self.cursor_x = self.getCursorLineLength();
             }
         },
         .right => {
-            const row = self.getCursorRow() orelse return;
-            if (self.cursor_x < row.len) {
+            const row_length = self.getCursorLineLength();
+            if (self.cursor_x < row_length) {
                 self.cursor_x += 1;
                 return;
             }
 
-            if (self.cursor_x == row.len) {
+            if (self.cursor_x == row_length) {
                 self.cursor_y += 1;
                 self.cursor_x = 0;
             }
         },
     }
 
-    const row_length = if (self.getCursorRow()) |row| row.len else 0;
+    const row_length = self.getCursorLineLength();
     if (self.cursor_x > row_length) self.cursor_x = row_length;
 }
 
-fn getCursorRow(self: *Editor) ?[]const u8 {
-    if (self.cursor_y >= self.editor_rows.len) return null;
-    return self.editor_rows[self.cursor_y];
+fn getCursorLineLength(self: Editor) usize {
+    const start, var end = self.getLineOffsets(self.cursor_y);
+    const index = if (end > 0) end - 1 else return end;
+    if (self.gap_buffer.charAt(index) == '\n') end -= 1;
+    return end - start;
+}
+
+/// return line start and line end including '\n'
+fn getLineOffsets(self: Editor, line_index: usize) struct { usize, usize } {
+    const line_starts = self.line_starts.items;
+    const start = if (line_index < line_starts.len) line_starts[line_index] else 0;
+    const end = if (line_index + 1 < line_starts.len) line_starts[line_index + 1] else self.gap_buffer.length();
+    return .{ start, end };
 }
 
 fn updateCursorRenderX(self: *Editor) void {
-    self.cursor_row = self.getCursorRow() orelse {
-        self.cursor_render_x = self.cursor_x;
-        return;
-    };
+    var row_index: usize = 0;
+    const start, const end = self.getLineOffsets(self.cursor_y);
 
     self.cursor_render_x = 0;
-    for (0..self.cursor_x) |i| {
-        if (self.cursor_row[i] != '\t') {
+    for (start..end) |index| {
+        if (row_index == self.cursor_x) break;
+        defer row_index += 1;
+        if (self.gap_buffer.charAt(index) != '\t') {
             self.cursor_render_x += 1;
             continue;
         }

@@ -61,7 +61,7 @@ pub fn main(init: std.process.Init) !void {
     var gap_buffer: GapBuffer = if (file) |f| try .fromFile(io, gpa, f, file_length) else try .init(gpa, 1024);
     defer gap_buffer.deinit(gpa);
 
-    var editor = Editor.init(reader, writer, &gap_buffer, filename);
+    var editor = try Editor.init(gpa, reader, writer, &gap_buffer, filename);
     defer editor.deinit(gpa);
 
     try editor.status_msg.set(io, "help: Ctrl-Q to quit", .{});
