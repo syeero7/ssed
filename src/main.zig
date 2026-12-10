@@ -74,7 +74,7 @@ pub fn main(init: std.process.Init) !void {
             else => return err,
         };
 
-        editor.handleKeyPress(key, &quit, window_size);
+        try editor.handleKeyPress(gpa, key, &quit, window_size);
         try editor.render(io, gpa, window_size);
     }
 }

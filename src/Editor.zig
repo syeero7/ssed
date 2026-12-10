@@ -133,7 +133,13 @@ pub fn render(self: *Editor, io: Io, allocator: Allocator, window_size: term.Win
     try self.writer.flush();
 }
 
-pub fn handleKeyPress(self: *Editor, key: kbd.Key, quit: *bool, window_size: term.WindowSize) void {
+pub fn handleKeyPress(
+    self: *Editor,
+    allocator: Allocator,
+    key: kbd.Key,
+    quit: *bool,
+    window_size: term.WindowSize,
+) !void {
     switch (key) {
         .arrow_left => self.move(.left),
         .arrow_down => self.move(.down),
@@ -159,12 +165,13 @@ pub fn handleKeyPress(self: *Editor, key: kbd.Key, quit: *bool, window_size: ter
                 quit.* = true;
                 return;
             }
+            // TODO: add vim like modes (insert,normal)
             switch (byte) {
-                'a', 'h' => self.move(.left),
-                's', 'j' => self.move(.down),
-                'w', 'k' => self.move(.up),
-                'd', 'l' => self.move(.right),
-                else => {},
+                // 'a', 'h' => self.move(.left),
+                // 's', 'j' => self.move(.down),
+                // 'w', 'k' => self.move(.up),
+                // 'd', 'l' => self.move(.right),
+                else => try self.insert(allocator, byte),
             }
         },
         else => {},
@@ -265,6 +272,49 @@ fn writeStatusLine(self: *Editor, io: Io, window_col_size: usize) !void {
 
     try self.escape_code.clearLine();
     if (self.status_msg.get(io)) |msg| try self.writer.writeAll(msg);
+}
+
+fn insert(self: *Editor, allocator: Allocator, byte: u8) !void {
+    var len: usize = 0;
+    var bytes: [2]u8 = undefined;
+    var index: usize = 0;
+
+    const line_starts = self.line_starts.items;
+    if (self.cursor_y < line_starts.len) {
+        index = line_starts[self.cursor_y] + self.cursor_x;
+        bytes[0] = byte;
+        len = 1;
+    } else blk: {
+        index = self.gap_buffer.length();
+        if (index > 0 and self.gap_buffer.charAt(index - 1) == '\n') {
+            bytes[0] = byte;
+            len = 1;
+            break :blk;
+        }
+
+        bytes[0] = '\n';
+        bytes[1] = byte;
+        len = 2;
+    }
+
+    try self.gap_buffer.insert(allocator, bytes[0..len], index);
+    try self.updateLineCache(allocator, index);
+    self.cursor_x += 1;
+    if (bytes[0] == '\n') self.cursor_y += 1;
+}
+
+fn updateLineCache(self: *Editor, allocator: Allocator, start: usize) !void {
+    _ = start;
+    // HACK:  should only clear from current line start
+    self.line_starts.clearRetainingCapacity();
+    const buffer_length = self.gap_buffer.length();
+
+    try self.line_starts.append(allocator, 0);
+    for (0..buffer_length) |i| {
+        if (self.gap_buffer.charAt(i) != '\n') continue;
+        if (i == buffer_length - 1) break;
+        try self.line_starts.append(allocator, i + 1);
+    }
 }
 
 fn scroll(self: *Editor, window_size: term.WindowSize) void {
