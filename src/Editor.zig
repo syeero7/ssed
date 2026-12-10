@@ -172,16 +172,13 @@ pub fn handleKeyPress(
         },
         .home => self.cursor_x = 0,
         .end => self.cursor_x = self.getCursorLineLength(),
-        .other => |byte| {
-            // HACK: use a switch here
-            if (kbd.isCtrl('q', byte)) {
+        .other => |byte| switch (byte) {
+            kbd.ctrlKey('q') => {
                 quit.* = true;
                 return;
-            }
-
-            if (kbd.isCtrl('h', byte)) return;
-            if (kbd.isCtrl('l', byte)) return;
-            if (kbd.isCtrl('s', byte)) {
+            },
+            kbd.ctrlKey('h'), kbd.ctrlKey('l') => return,
+            kbd.ctrlKey('s') => {
                 self.save(io, file.?) catch |err| {
                     try self.status_msg.set(io, "save failed! err: {s}", .{@errorName(err)});
                     return;
@@ -189,16 +186,9 @@ pub fn handleKeyPress(
 
                 try self.status_msg.set(io, "{d} bytes written to disk", .{self.gap_buffer.length()});
                 return;
-            }
-
+            },
             // TODO: add vim like modes (insert,normal)
-            switch (byte) {
-                // 'a', 'h' => self.move(.left),
-                // 's', 'j' => self.move(.down),
-                // 'w', 'k' => self.move(.up),
-                // 'd', 'l' => self.move(.right),
-                else => try self.insert(allocator, byte),
-            }
+            else => try self.insert(allocator, byte),
         },
         else => {},
     }

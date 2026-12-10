@@ -17,8 +17,8 @@ pub const Key = union(enum) {
     other: u8,
 };
 
-pub fn isCtrl(key: u8, byte: u8) bool {
-    return byte == (key & control_code.us);
+pub fn ctrlKey(comptime byte: u8) u8 {
+    return byte & control_code.us;
 }
 
 pub fn readKey(reader: *std.Io.Reader) !Key {
