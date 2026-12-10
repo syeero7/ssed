@@ -14,6 +14,7 @@ pub const Key = union(enum) {
     arrow_down,
     arrow_left,
     arrow_right,
+    force_quit,
     other: u8,
 };
 
@@ -31,10 +32,10 @@ pub fn readKey(reader: *std.Io.Reader) !Key {
     }
 
     const @"2nd_byte" = try reader.takeByte();
+    if (@"2nd_byte" == ctrlKey('q')) return .force_quit;
     const @"3rd_byte" = try reader.takeByte();
 
     switch (@"2nd_byte") {
-        '?' => return .backspace,
         'O' => switch (@"3rd_byte") {
             'H' => return .home,
             'F' => return .end,
@@ -52,6 +53,7 @@ pub fn readKey(reader: *std.Io.Reader) !Key {
                     else => {},
                 };
             },
+            ctrlKey('q') => return .{ .other = @"3rd_byte" },
             'A' => return .arrow_up,
             'B' => return .arrow_down,
             'C' => return .arrow_right,

@@ -174,8 +174,17 @@ pub fn handleKeyPress(
         },
         .home => self.cursor_x = 0,
         .end => self.cursor_x = self.getCursorLineLength(),
+        .force_quit => {
+            quit.* = true;
+            return;
+        },
         .other => |byte| switch (byte) {
             kbd.ctrlKey('q') => {
+                if (self.has_unsaved_text) {
+                    try self.status_msg.set(io, "WARNING! file has unsaved changes. press Ctrl+Alt+Q to quit without saving", .{});
+                    return;
+                }
+
                 quit.* = true;
                 return;
             },
