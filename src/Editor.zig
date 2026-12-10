@@ -161,10 +161,15 @@ pub fn handleKeyPress(
         .home => self.cursor_x = 0,
         .end => self.cursor_x = self.getCursorLineLength(),
         .other => |byte| {
+            // HACK: use a switch here
             if (kbd.isCtrl('q', byte)) {
                 quit.* = true;
                 return;
             }
+
+            if (kbd.isCtrl('h', byte)) return;
+            if (kbd.isCtrl('l', byte)) return;
+
             // TODO: add vim like modes (insert,normal)
             switch (byte) {
                 // 'a', 'h' => self.move(.left),

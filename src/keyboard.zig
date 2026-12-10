@@ -1,10 +1,12 @@
 const std = @import("std");
+const control_code = std.ascii.control_code;
 
 pub const Key = union(enum) {
     page_down,
     page_up,
     home,
     end,
+    enter,
     delete,
     backspace,
     escape,
@@ -16,17 +18,23 @@ pub const Key = union(enum) {
 };
 
 pub fn isCtrl(key: u8, byte: u8) bool {
-    return byte == (key & std.ascii.control_code.us);
+    return byte == (key & control_code.us);
 }
 
 pub fn readKey(reader: *std.Io.Reader) !Key {
     const @"1st_byte" = try reader.takeByte();
-    if (@"1st_byte" != '\x1b') return .{ .other = @"1st_byte" };
+    switch (@"1st_byte") {
+        control_code.cr => return .enter,
+        control_code.del, control_code.bs => return .backspace,
+        control_code.esc => {},
+        else => return .{ .other = @"1st_byte" },
+    }
 
     const @"2nd_byte" = try reader.takeByte();
     const @"3rd_byte" = try reader.takeByte();
 
     switch (@"2nd_byte") {
+        '?' => return .backspace,
         'O' => switch (@"3rd_byte") {
             'H' => return .home,
             'F' => return .end,
