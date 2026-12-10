@@ -54,6 +54,7 @@ cursor_render_x: usize = 0,
 gap_buffer: *GapBuffer,
 line_starts: std.ArrayList(usize),
 
+has_unsaved_text: bool = false,
 filename: ?[]const u8 = null,
 status_msg: StatusMsg = .init(),
 escape_code: term.EscapeCode,
@@ -104,6 +105,7 @@ pub fn save(self: *Editor, io: Io, file: Io.File) !void {
     try writer.writeAll(self.gap_buffer.getPrefix());
     try writer.writeAll(self.gap_buffer.getSuffix());
     try writer.flush();
+    self.has_unsaved_text = false;
 }
 
 pub fn render(self: *Editor, io: Io, allocator: Allocator, window_size: term.WindowSize) !void {
@@ -273,7 +275,8 @@ fn writeStatusLine(self: *Editor, io: Io, window_col_size: usize) !void {
     try self.escape_code.invertColor();
     var status_left_buffer: [64]u8 = undefined;
     const filename = if (self.filename) |filename| if (filename.len > 30) filename[0..30] else filename else "[No Name]";
-    const status_line_left = try mem.print(&status_left_buffer, " {s:<[1]} - {[2]} lines", .{ filename, 30, line_count });
+    const modified_status = if (self.has_unsaved_text) "(modified)" else "";
+    const status_line_left = try mem.print(&status_left_buffer, " {s} {s}", .{ filename, modified_status });
 
     var status_right_buffer: [24]u8 = undefined;
     const status_line_right = try mem.print(&status_right_buffer, "{d}/{d} ", .{ self.cursor_y + 1, line_count });
@@ -317,6 +320,7 @@ fn insert(self: *Editor, allocator: Allocator, byte: u8) !void {
     try self.updateLineCache(allocator, index);
     self.cursor_x += 1;
     if (bytes[0] == '\n') self.cursor_y += 1;
+    self.has_unsaved_text = true;
 }
 
 fn updateLineCache(self: *Editor, allocator: Allocator, start: usize) !void {
