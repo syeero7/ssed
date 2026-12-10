@@ -307,7 +307,7 @@ fn move(self: *Editor, direction: CursorDirection) void {
             }
 
             if (self.cursor_x == row_length) {
-                self.cursor_y += 1;
+                if (self.cursor_y < line_count) self.cursor_y += 1;
                 self.cursor_x = 0;
             }
         },
@@ -327,6 +327,7 @@ fn getCursorLineLength(self: Editor) usize {
 /// return line start and line end including '\n'
 fn getLineOffsets(self: Editor, line_index: usize) struct { usize, usize } {
     const line_starts = self.line_starts.items;
+    if (line_index >= line_starts.len) return .{ 0, 0 };
     const start = if (line_index < line_starts.len) line_starts[line_index] else 0;
     const end = if (line_index + 1 < line_starts.len) line_starts[line_index + 1] else self.gap_buffer.length();
     return .{ start, end };
