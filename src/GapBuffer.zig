@@ -95,7 +95,8 @@ fn insertByte(self: *GapBuffer, allocator: Allocator, byte: u8) !void {
     self.gap_start += 1;
 }
 
-pub fn delete(self: *GapBuffer, count: usize) ?[]const u8 {
+pub fn delete(self: *GapBuffer, position: usize, count: usize) ?[]const u8 {
+    if (position != self.gap_start) self.moveGap(position);
     if (count > self.gap_start) return null;
     const deleted = self.buffer[self.gap_start - count .. self.gap_start];
     self.gap_start -= count;
@@ -193,7 +194,7 @@ test GapBuffer {
         try testing.expectEqualStrings(text[0..60] ++ bytes, buffer[0..]);
         try testing.expectEqual(cursor, gap_buffer.gap_start);
 
-        const deleted = gap_buffer.delete(bytes.len);
+        const deleted = gap_buffer.delete(cursor, bytes.len);
         cursor -= bytes.len;
         @memset(&buffer, 0);
         const len = gap_buffer.toSlice(&buffer);
