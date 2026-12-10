@@ -178,6 +178,10 @@ pub fn handleKeyPress(
             quit.* = true;
             return;
         },
+        .delete, .backspace => {
+            if (key == .delete) self.move(.right);
+            try self.delete(allocator);
+        },
         .other => |byte| switch (byte) {
             kbd.ctrlKey('q') => {
                 if (self.has_unsaved_text) {
@@ -329,6 +333,18 @@ fn insert(self: *Editor, allocator: Allocator, byte: u8) !void {
     try self.updateLineCache(allocator, index);
     self.cursor_x += 1;
     if (bytes[0] == '\n') self.cursor_y += 1;
+    self.has_unsaved_text = true;
+}
+
+fn delete(self: *Editor, allocator: Allocator) !void {
+    const line_starts = self.line_starts.items;
+    const index = if (self.cursor_y < line_starts.len) line_starts[self.cursor_y] + self.cursor_x else self.gap_buffer.length();
+    if (index == 0) return;
+
+    const deleted_bytes = self.gap_buffer.delete(index, 1).?;
+    try self.updateLineCache(allocator, index);
+    if (deleted_bytes[0] == '\n' and self.cursor_y > 0) self.cursor_y -= 1;
+    self.cursor_x = if (self.cursor_x > 0) self.cursor_x - 1 else self.getCursorLineLength();
     self.has_unsaved_text = true;
 }
 
