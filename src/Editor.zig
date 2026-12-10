@@ -96,6 +96,16 @@ pub fn deinit(self: *Editor, allocator: Allocator) void {
     self.writer.flush() catch {};
 }
 
+pub fn save(self: *Editor, io: Io, file: Io.File) !void {
+    var buffer: [1024]u8 = undefined;
+    var file_writer = file.writer(io, &buffer);
+    const writer = &file_writer.interface;
+
+    try writer.writeAll(self.gap_buffer.getPrefix());
+    try writer.writeAll(self.gap_buffer.getSuffix());
+    try writer.flush();
+}
+
 pub fn render(self: *Editor, io: Io, allocator: Allocator, window_size: term.WindowSize) !void {
     self.scroll(window_size);
     try self.escape_code.hideCursor();
@@ -135,10 +145,12 @@ pub fn render(self: *Editor, io: Io, allocator: Allocator, window_size: term.Win
 
 pub fn handleKeyPress(
     self: *Editor,
+    io: Io,
     allocator: Allocator,
     key: kbd.Key,
     quit: *bool,
     window_size: term.WindowSize,
+    file: ?Io.File,
 ) !void {
     switch (key) {
         .arrow_left => self.move(.left),
@@ -169,6 +181,15 @@ pub fn handleKeyPress(
 
             if (kbd.isCtrl('h', byte)) return;
             if (kbd.isCtrl('l', byte)) return;
+            if (kbd.isCtrl('s', byte)) {
+                self.save(io, file.?) catch |err| {
+                    try self.status_msg.set(io, "save failed! err: {s}", .{@errorName(err)});
+                    return;
+                };
+
+                try self.status_msg.set(io, "{d} bytes written to disk", .{self.gap_buffer.length()});
+                return;
+            }
 
             // TODO: add vim like modes (insert,normal)
             switch (byte) {

@@ -31,7 +31,10 @@ pub fn main(init: std.process.Init) !void {
         filename = try gpa.dupe(u8, path);
         errdefer gpa.free(filename.?);
 
-        break :blk try Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false });
+        break :blk try Io.Dir.cwd().openFile(io, path, .{
+            .allow_directory = false,
+            .mode = .read_write,
+        });
     };
 
     defer if (file) |f| {
@@ -64,7 +67,7 @@ pub fn main(init: std.process.Init) !void {
     var editor = try Editor.init(gpa, reader, writer, &gap_buffer, filename);
     defer editor.deinit(gpa);
 
-    try editor.status_msg.set(io, "help: Ctrl-Q to quit", .{});
+    try editor.status_msg.set(io, "help: Ctrl+S to save | Ctrl+Q to quit", .{});
     try editor.render(io, gpa, window_size);
 
     var quit = false;
@@ -74,7 +77,7 @@ pub fn main(init: std.process.Init) !void {
             else => return err,
         };
 
-        try editor.handleKeyPress(gpa, key, &quit, window_size);
+        try editor.handleKeyPress(io, gpa, key, &quit, window_size, file);
         try editor.render(io, gpa, window_size);
     }
 }
