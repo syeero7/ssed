@@ -40,6 +40,12 @@ const StatusMsg = struct {
         if (elapsed.raw.toSeconds() > 5) return null;
         return self.text;
     }
+
+    pub fn clear(self: @This()) void {
+        @memset(&self.buffer, 0);
+        self.text = "";
+        self.timestamp = .{ .raw = .zero, .clock = .awake };
+    }
 };
 
 reader: *Io.Reader,
@@ -370,6 +376,44 @@ fn updateLineCache(self: *Editor, allocator: Allocator, start: usize) !void {
         if (self.gap_buffer.charAt(i) != '\n') continue;
         if (i == buffer_length - 1) break;
         try self.line_starts.append(allocator, i + 1);
+    }
+}
+
+fn prompt(
+    self: *Editor,
+    io: Io,
+    allocator: Allocator,
+    buffer: []u8,
+    comptime fmt_prefix: []const u8,
+    window_size: term.WindowSize,
+) !?[]const u8 {
+    var len: usize = 0;
+
+    try self.status_msg.set(io, fmt_prefix ++ ": {s}", .{buffer[0..len]});
+    try self.render(io, allocator, window_size);
+    defer self.status_msg.clear();
+
+    while (true) {
+        const key = kbd.readKey(self.reader) catch |err| switch (err) {
+            error.EndOfStream => continue,
+            else => return err,
+        };
+
+        switch (key) {
+            .enter => return buffer[0..len],
+            .escape => return null,
+            .other => |byte| {
+                if (std.ascii.isControl(byte)) continue;
+                if (len >= buffer.len) return error.InputTooLong;
+
+                buffer[len] = byte;
+                len += 1;
+            },
+            else => continue,
+        }
+
+        try self.status_msg.set(io, fmt_prefix ++ ": {s}", .{buffer[0..len]});
+        try self.render(io, allocator, window_size);
     }
 }
 
