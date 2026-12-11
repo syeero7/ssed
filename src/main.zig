@@ -13,34 +13,8 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
 
-    var filename: ?[]const u8 = null;
-    var file_length: u64 = 0;
-    const file: ?Io.File = blk: {
-        var iterator = init.minimal.args.iterate();
-        defer iterator.deinit();
-
-        if (!iterator.skip()) break :blk null;
-        const path = iterator.next() orelse break :blk null;
-
-        file_length = (try Io.Dir.cwd().statFile(io, path, .{})).size;
-        if (file_length > max_input_file_size) {
-            std.log.err("file is too large. max file size is 1MB", .{});
-            return;
-        }
-
-        filename = try gpa.dupe(u8, path);
-        errdefer gpa.free(filename.?);
-
-        break :blk try Io.Dir.cwd().openFile(io, path, .{
-            .allow_directory = false,
-            .mode = .read_write,
-        });
-    };
-
-    defer if (file) |f| {
-        f.close(io);
-        gpa.free(filename.?);
-    };
+    const filename = try getFilepath(gpa, init.minimal.args);
+    defer if (filename) |name| gpa.free(name);
 
     const stdin = Io.File.stdin();
     defer stdin.close(io);
@@ -61,11 +35,19 @@ pub fn main(init: std.process.Init) !void {
 
     const window_size = try term.getWindowSize(writer, reader);
 
-    var gap_buffer: GapBuffer = if (file) |f| try .fromFile(io, gpa, f, file_length) else try .init(gpa, 1024);
+    var gap_buffer: GapBuffer = if (filename) |path| blk: {
+        const file = Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false }) catch |err| switch (err) {
+            error.FileNotFound => break :blk try .init(gpa, 1024),
+            else => return err,
+        };
+        defer file.close(io);
+
+        break :blk try .fromFile(io, gpa, file, try file.length(io));
+    } else try .init(gpa, 1024);
     defer gap_buffer.deinit(gpa);
 
     var editor = try Editor.init(gpa, reader, writer, &gap_buffer, filename);
-    defer editor.deinit(gpa);
+    defer editor.deinit(io, gpa);
 
     try editor.status_msg.set(io, "help: Ctrl+S to save | Ctrl+Q to quit", .{});
     try editor.render(io, gpa, window_size);
@@ -77,7 +59,16 @@ pub fn main(init: std.process.Init) !void {
             else => return err,
         };
 
-        try editor.handleKeyPress(io, gpa, key, &quit, window_size, file);
+        try editor.handleKeyPress(io, gpa, key, &quit, window_size);
         try editor.render(io, gpa, window_size);
     }
+}
+
+fn getFilepath(allocator: mem.Allocator, args: std.process.Args) !?[]const u8 {
+    var iterator = args.iterate();
+    defer iterator.deinit();
+
+    const path = if (iterator.skip()) iterator.next() else null;
+    if (path == null) return null;
+    return try allocator.dupe(u8, path.?);
 }

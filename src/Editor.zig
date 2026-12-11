@@ -41,7 +41,7 @@ const StatusMsg = struct {
         return self.text;
     }
 
-    pub fn clear(self: @This()) void {
+    pub fn clear(self: *@This()) void {
         @memset(&self.buffer, 0);
         self.text = "";
         self.timestamp = .{ .raw = .zero, .clock = .awake };
@@ -59,9 +59,11 @@ cursor_render_x: usize = 0,
 
 gap_buffer: *GapBuffer,
 line_starts: std.ArrayList(usize),
+file: ?Io.File = null,
 
 has_unsaved_text: bool = false,
 filename: ?[]const u8 = null,
+should_free_filename: bool = false,
 status_msg: StatusMsg = .init(),
 escape_code: term.EscapeCode,
 render_buffer: ?std.ArrayList(u8) = null,
@@ -94,8 +96,10 @@ pub fn init(
     };
 }
 
-pub fn deinit(self: *Editor, allocator: Allocator) void {
+pub fn deinit(self: *Editor, io: Io, allocator: Allocator) void {
     if (self.render_buffer) |*buf| buf.deinit(allocator);
+    if (self.should_free_filename) allocator.free(self.filename.?);
+    if (self.file) |file| file.close(io);
     self.line_starts.deinit(allocator);
 
     self.escape_code.clearScreen() catch {};
@@ -158,7 +162,6 @@ pub fn handleKeyPress(
     key: kbd.Key,
     quit: *bool,
     window_size: term.WindowSize,
-    file: ?Io.File,
 ) !void {
     switch (key) {
         .arrow_left => self.move(.left),
@@ -201,7 +204,29 @@ pub fn handleKeyPress(
             },
             kbd.ctrlKey('h'), kbd.ctrlKey('l') => return,
             kbd.ctrlKey('s') => {
-                self.save(io, file.?) catch |err| {
+                if (self.file == null) {
+                    var buffer: [256]u8 = undefined;
+                    const filename = self.filename orelse self.prompt(io, allocator, &buffer, "save as", window_size) catch |err| switch (err) {
+                        error.InputTooLong => {
+                            try self.status_msg.set(io, "filepath is too long", .{});
+                            return;
+                        },
+                        else => return err,
+                    };
+
+                    if (filename == null) {
+                        try self.status_msg.set(io, "save aborted", .{});
+                        return;
+                    }
+
+                    self.file = try Io.Dir.cwd().createFile(io, filename.?, .{});
+                    if (self.filename == null) {
+                        self.filename = try allocator.dupe(u8, filename.?);
+                        self.should_free_filename = true;
+                    }
+                }
+
+                if (self.file) |file| self.save(io, file) catch |err| {
                     try self.status_msg.set(io, "save failed! err: {s}", .{@errorName(err)});
                     return;
                 };
