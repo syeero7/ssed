@@ -346,9 +346,16 @@ fn delete(self: *Editor, allocator: Allocator) !void {
     if (index == 0) return;
 
     const deleted_bytes = self.gap_buffer.delete(index, 1).?;
+    const prev_line_last_character = if (self.cursor_y > 0) blk: {
+        self.cursor_y -= 1;
+        defer self.cursor_y += 1;
+        const len = self.getCursorLineLength();
+        break :blk if (len > 0) len - 1 else 0;
+    } else 0;
+
     try self.updateLineCache(allocator, index);
     if (deleted_bytes[0] == '\n' and self.cursor_y > 0) self.cursor_y -= 1;
-    self.cursor_x = if (self.cursor_x > 0) self.cursor_x - 1 else self.getCursorLineLength();
+    self.cursor_x = if (self.cursor_x > 0) self.cursor_x - 1 else prev_line_last_character;
     self.has_unsaved_text = true;
 }
 
