@@ -174,6 +174,7 @@ pub fn handleKeyPress(
         },
         .home => self.cursor_x = 0,
         .end => self.cursor_x = self.getCursorLineLength(),
+        .enter => try self.insert(allocator, '\n'),
         .force_quit => {
             quit.* = true;
             return;
@@ -332,7 +333,10 @@ fn insert(self: *Editor, allocator: Allocator, byte: u8) !void {
     try self.gap_buffer.insert(allocator, bytes[0..len], index);
     try self.updateLineCache(allocator, index);
     self.cursor_x += 1;
-    if (bytes[0] == '\n') self.cursor_y += 1;
+    if (bytes[0] == '\n') {
+        self.cursor_y += 1;
+        self.cursor_x = 0;
+    }
     self.has_unsaved_text = true;
 }
 
