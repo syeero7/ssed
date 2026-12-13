@@ -426,6 +426,9 @@ fn prompt(
         switch (key) {
             .enter => return buffer[0..len],
             .escape => return null,
+            .delete, .backspace => {
+                if (len > 0) len -= 1;
+            },
             .other => |byte| {
                 if (std.ascii.isControl(byte)) continue;
                 if (len >= buffer.len) return error.InputTooLong;
