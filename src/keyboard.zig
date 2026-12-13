@@ -31,7 +31,7 @@ pub fn readKey(reader: *std.Io.Reader) !Key {
         else => return .{ .other = @"1st_byte" },
     }
 
-    const @"2nd_byte" = try reader.takeByte();
+    const @"2nd_byte" = reader.takeByte() catch return .escape;
     if (@"2nd_byte" == ctrlKey('q')) return .force_quit;
     const @"3rd_byte" = try reader.takeByte();
 

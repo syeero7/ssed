@@ -206,22 +206,21 @@ pub fn handleKeyPress(
             kbd.ctrlKey('s') => {
                 if (self.file == null) {
                     var buffer: [256]u8 = undefined;
-                    const filename = self.filename orelse self.prompt(io, allocator, &buffer, "save as", window_size) catch |err| switch (err) {
-                        error.InputTooLong => {
-                            try self.status_msg.set(io, "filepath is too long", .{});
-                            return;
-                        },
-                        else => return err,
+                    const filename = self.filename orelse blk: {
+                        const input = self.prompt(io, allocator, &buffer, "save as", window_size) catch |err| switch (err) {
+                            error.InputTooLong => {
+                                try self.status_msg.set(io, "filepath is too long", .{});
+                                return;
+                            },
+                            else => return err,
+                        } orelse return self.status_msg.set(io, "save aborted", .{});
+
+                        break :blk input;
                     };
 
-                    if (filename == null) {
-                        try self.status_msg.set(io, "save aborted", .{});
-                        return;
-                    }
-
-                    self.file = try Io.Dir.cwd().createFile(io, filename.?, .{});
+                    self.file = try Io.Dir.cwd().createFile(io, filename, .{});
                     if (self.filename == null) {
-                        self.filename = try allocator.dupe(u8, filename.?);
+                        self.filename = try allocator.dupe(u8, filename);
                         self.should_free_filename = true;
                     }
                 }
