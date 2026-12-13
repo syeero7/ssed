@@ -204,6 +204,8 @@ pub fn handleKeyPress(
             },
             kbd.ctrlKey('h'), kbd.ctrlKey('l') => return,
             kbd.ctrlKey('s') => {
+                if (!self.has_unsaved_text or self.filename == null) return;
+
                 if (self.file == null) {
                     var buffer: [256]u8 = undefined;
                     const filename = self.filename orelse blk: {
