@@ -203,6 +203,7 @@ pub fn handleKeyPress(
                 return;
             },
             kbd.ctrlKey('h'), kbd.ctrlKey('l') => return,
+            kbd.ctrlKey('f') => try self.search(io, allocator, window_size),
             kbd.ctrlKey('s') => {
                 if (!self.has_unsaved_text or self.filename == null) return;
 
@@ -405,6 +406,39 @@ fn updateLineCache(self: *Editor, allocator: Allocator, start: usize) !void {
     }
 }
 
+fn search(self: *Editor, io: Io, allocator: Allocator, window_size: term.WindowSize) !void {
+    var buffer: [64]u8 = undefined;
+    const query = self.prompt(io, allocator, &buffer, "Search", window_size) catch |err| switch (err) {
+        error.InputTooLong => {
+            try self.status_msg.set(io, "search query is too long", .{});
+            return;
+        },
+        else => return err,
+    } orelse return;
+
+    const prefix = self.gap_buffer.getPrefix();
+    const suffix = self.gap_buffer.getSuffix();
+    const line_start_slice = self.line_starts.items;
+
+    if (mem.find(u8, prefix, query)) |match| {
+        const line_start = if (mem.findScalarLast(u8, prefix[0..match], '\n')) |i| i + 1 else 0;
+        const line_index = mem.findScalar(usize, line_start_slice, line_start).?;
+        self.cursor_y = line_index;
+        self.cursor_x = match - line_start;
+    } else if (mem.find(u8, suffix, query)) |match| {
+        const line_start = blk: {
+            if (mem.findScalarLast(u8, suffix[0..match], '\n')) |i| break :blk prefix.len + i + 1;
+            if (mem.findScalarLast(u8, prefix, '\n')) |i| break :blk i + 1;
+            break :blk 0;
+        };
+        const line_index = mem.findScalar(usize, line_start_slice, line_start).?;
+        self.cursor_y = line_index;
+        self.cursor_x = (prefix.len + match) - line_start;
+    } else return self.status_msg.set(io, "pattern not found: {s}", .{query});
+
+    self.cursor_offset_y = line_start_slice.len;
+}
+
 fn prompt(
     self: *Editor,
     io: Io,
@@ -513,13 +547,13 @@ fn getLineOffsets(self: Editor, line_index: usize) struct { usize, usize } {
 }
 
 fn updateCursorRenderX(self: *Editor) void {
-    var row_index: usize = 0;
+    var cursor_x: usize = 0;
     const start, const end = self.getLineOffsets(self.cursor_y);
 
     self.cursor_render_x = 0;
     for (start..end) |index| {
-        if (row_index == self.cursor_x) break;
-        defer row_index += 1;
+        if (cursor_x == self.cursor_x) break;
+        defer cursor_x += 1;
         if (self.gap_buffer.charAt(index) != '\t') {
             self.cursor_render_x += 1;
             continue;
