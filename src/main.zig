@@ -7,8 +7,6 @@ const Editor = @import("Editor.zig");
 const term = @import("terminal.zig");
 const kbd = @import("keyboard.zig");
 
-const max_input_file_size = 1024 * 1024;
-
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
