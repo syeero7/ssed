@@ -210,7 +210,7 @@ pub fn handleKeyPress(
                 if (self.file == null) {
                     var buffer: [256]u8 = undefined;
                     const filename = self.filename orelse blk: {
-                        const input = self.prompt(io, allocator, &buffer, "save as", window_size) catch |err| switch (err) {
+                        const input = self.prompt(io, allocator, &buffer, "save as", window_size, null) catch |err| switch (err) {
                             error.InputTooLong => {
                                 try self.status_msg.set(io, "filepath is too long", .{});
                                 return;
@@ -406,15 +406,12 @@ fn updateLineCache(self: *Editor, allocator: Allocator, start: usize) !void {
     }
 }
 
-fn search(self: *Editor, io: Io, allocator: Allocator, window_size: term.WindowSize) !void {
-    var buffer: [64]u8 = undefined;
-    const query = self.prompt(io, allocator, &buffer, "Search", window_size) catch |err| switch (err) {
-        error.InputTooLong => {
-            try self.status_msg.set(io, "search query is too long", .{});
-            return;
-        },
-        else => return err,
-    } orelse return;
+fn searchCallback(self: *Editor, io: Io, query: []const u8, key: kbd.Key) void {
+    switch (key) {
+        .enter, .escape => return,
+        .delete, .backspace, .other => {},
+        else => return,
+    }
 
     const prefix = self.gap_buffer.getPrefix();
     const suffix = self.gap_buffer.getSuffix();
@@ -434,9 +431,30 @@ fn search(self: *Editor, io: Io, allocator: Allocator, window_size: term.WindowS
         const line_index = mem.findScalar(usize, line_start_slice, line_start).?;
         self.cursor_y = line_index;
         self.cursor_x = (prefix.len + match) - line_start;
-    } else return self.status_msg.set(io, "pattern not found: {s}", .{query});
+    } else return self.status_msg.set(io, "pattern not found: {s}", .{query}) catch {};
 
     self.cursor_offset_y = line_start_slice.len;
+}
+
+fn search(self: *Editor, io: Io, allocator: Allocator, window_size: term.WindowSize) !void {
+    const cursor_y = self.cursor_y;
+    const cursor_x = self.cursor_x;
+    const offset_y = self.cursor_offset_y;
+    const offset_x = self.cursor_offset_x;
+
+    var buffer: [64]u8 = undefined;
+    _ = self.prompt(io, allocator, &buffer, "Search", window_size, searchCallback) catch |err| switch (err) {
+        error.InputTooLong => {
+            try self.status_msg.set(io, "search query is too long", .{});
+            return;
+        },
+        else => return err,
+    } orelse {
+        self.cursor_y = cursor_y;
+        self.cursor_x = cursor_x;
+        self.cursor_offset_y = offset_y;
+        self.cursor_offset_x = offset_x;
+    };
 }
 
 fn prompt(
@@ -446,6 +464,7 @@ fn prompt(
     buffer: []u8,
     comptime fmt_prefix: []const u8,
     window_size: term.WindowSize,
+    callback: ?fn (*Editor, Io, []const u8, kbd.Key) void,
 ) !?[]const u8 {
     var len: usize = 0;
 
@@ -459,11 +478,17 @@ fn prompt(
             else => return err,
         };
 
+        defer if (callback) |cb| switch (key) {
+            .other, .delete, .backspace => {},
+            else => @call(.auto, cb, .{ self, io, buffer[0..@min(len, buffer.len)], key }),
+        };
+
         switch (key) {
             .enter => return buffer[0..len],
             .escape => return null,
             .delete, .backspace => {
                 if (len > 0) len -= 1;
+                if (callback) |cb| @call(.auto, cb, .{ self, io, buffer[0..len], key });
             },
             .other => |byte| {
                 if (std.ascii.isControl(byte)) continue;
@@ -471,6 +496,8 @@ fn prompt(
 
                 buffer[len] = byte;
                 len += 1;
+
+                if (callback) |cb| @call(.auto, cb, .{ self, io, buffer[0..len], key });
             },
             else => continue,
         }
