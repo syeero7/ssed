@@ -67,6 +67,7 @@ should_free_filename: bool = false,
 status_msg: StatusMsg = .init(),
 escape_code: term.EscapeCode,
 render_buffer: ?std.ArrayList(u8) = null,
+search_last_match: ?usize = null,
 
 pub fn init(
     allocator: Allocator,
@@ -406,34 +407,86 @@ fn updateLineCache(self: *Editor, allocator: Allocator, start: usize) !void {
     }
 }
 
-fn searchCallback(self: *Editor, io: Io, query: []const u8, key: kbd.Key) void {
-    switch (key) {
-        .enter, .escape => return,
-        .delete, .backspace, .other => {},
-        else => return,
-    }
-
+fn searchCallback(self: *Editor, query: []const u8, key: kbd.Key) void {
+    var index: usize = 0;
+    const direction: enum { forward, backward } = sw: switch (key) {
+        .enter, .escape => {
+            self.search_last_match = null;
+            return;
+        },
+        .arrow_right, .arrow_down => {
+            index = (self.search_last_match orelse 0) + query.len;
+            break :sw .forward;
+        },
+        .arrow_left, .arrow_up => {
+            index = self.search_last_match orelse return;
+            break :sw .backward;
+        },
+        .delete, .backspace, .other => {
+            self.search_last_match = null;
+            break :sw .forward;
+        },
+        else => .forward,
+    };
     const prefix = self.gap_buffer.getPrefix();
     const suffix = self.gap_buffer.getSuffix();
     const line_start_slice = self.line_starts.items;
 
-    if (mem.find(u8, prefix, query)) |match| {
-        const line_start = if (mem.findScalarLast(u8, prefix[0..match], '\n')) |i| i + 1 else 0;
-        const line_index = mem.findScalar(usize, line_start_slice, line_start).?;
-        self.cursor_y = line_index;
-        self.cursor_x = match - line_start;
-    } else if (mem.find(u8, suffix, query)) |match| {
-        const line_start = blk: {
-            if (mem.findScalarLast(u8, suffix[0..match], '\n')) |i| break :blk prefix.len + i + 1;
-            if (mem.findScalarLast(u8, prefix, '\n')) |i| break :blk i + 1;
-            break :blk 0;
-        };
-        const line_index = mem.findScalar(usize, line_start_slice, line_start).?;
-        self.cursor_y = line_index;
-        self.cursor_x = (prefix.len + match) - line_start;
-    } else return self.status_msg.set(io, "pattern not found: {s}", .{query}) catch {};
-
-    self.cursor_offset_y = line_start_slice.len;
+    if (index < prefix.len) {
+        switch (direction) {
+            .forward => if (mem.findPos(u8, prefix, index, query)) |match| {
+                const line_start = if (mem.findScalarLast(u8, prefix[0..match], '\n')) |i| i + 1 else 0;
+                const line_index = mem.findScalar(usize, line_start_slice, line_start).?;
+                self.cursor_y = line_index;
+                self.cursor_x = match - line_start;
+                self.search_last_match = match;
+                self.cursor_offset_y = line_start_slice.len;
+            },
+            .backward => if (mem.findLast(u8, prefix[0..index], query)) |match| {
+                const line_start = if (mem.findScalarLast(u8, prefix[0..match], '\n')) |i| i + 1 else 0;
+                const line_index = mem.findScalar(usize, line_start_slice, line_start).?;
+                self.cursor_y = line_index;
+                self.cursor_x = match - line_start;
+                self.search_last_match = match;
+                self.cursor_offset_y = line_start_slice.len;
+            },
+        }
+    } else {
+        std.debug.assert(index >= prefix.len and index < self.gap_buffer.length());
+        switch (direction) {
+            .forward => if (mem.findPos(u8, suffix, index - prefix.len, query)) |match| {
+                const line_start = blk: {
+                    if (mem.findScalarLast(u8, suffix[0..match], '\n')) |i| break :blk prefix.len + i + 1;
+                    if (mem.findScalarLast(u8, prefix, '\n')) |i| break :blk i + 1;
+                    break :blk 0;
+                };
+                const line_index = mem.findScalar(usize, line_start_slice, line_start).?;
+                self.cursor_y = line_index;
+                self.cursor_x = (prefix.len + match) - line_start;
+                self.search_last_match = prefix.len + match;
+                self.cursor_offset_y = line_start_slice.len;
+            },
+            .backward => if (mem.findLast(u8, suffix[0..(index - prefix.len)], query)) |match| {
+                const line_start = blk: {
+                    if (mem.findScalarLast(u8, suffix[0..match], '\n')) |i| break :blk prefix.len + i + 1;
+                    if (mem.findScalarLast(u8, prefix, '\n')) |i| break :blk i + 1;
+                    break :blk 0;
+                };
+                const line_index = mem.findScalar(usize, line_start_slice, line_start).?;
+                self.cursor_y = line_index;
+                self.cursor_x = (prefix.len + match) - line_start;
+                self.search_last_match = prefix.len + match;
+                self.cursor_offset_y = line_start_slice.len;
+            } else if (mem.findLast(u8, prefix, query)) |match| {
+                const line_start = if (mem.findScalarLast(u8, prefix[0..match], '\n')) |i| i + 1 else 0;
+                const line_index = mem.findScalar(usize, line_start_slice, line_start).?;
+                self.cursor_y = line_index;
+                self.cursor_x = match - line_start;
+                self.search_last_match = match;
+                self.cursor_offset_y = line_start_slice.len;
+            },
+        }
+    }
 }
 
 fn search(self: *Editor, io: Io, allocator: Allocator, window_size: term.WindowSize) !void {
@@ -464,7 +517,7 @@ fn prompt(
     buffer: []u8,
     comptime fmt_prefix: []const u8,
     window_size: term.WindowSize,
-    callback: ?fn (*Editor, Io, []const u8, kbd.Key) void,
+    callback: ?fn (*Editor, []const u8, kbd.Key) void,
 ) !?[]const u8 {
     var len: usize = 0;
 
@@ -479,8 +532,8 @@ fn prompt(
         };
 
         defer if (callback) |cb| switch (key) {
-            .other, .delete, .backspace => {},
-            else => @call(.auto, cb, .{ self, io, buffer[0..@min(len, buffer.len)], key }),
+            .enter, .escape => @call(.auto, cb, .{ self, buffer[0..@min(len, buffer.len)], key }),
+            else => {},
         };
 
         switch (key) {
@@ -488,7 +541,7 @@ fn prompt(
             .escape => return null,
             .delete, .backspace => {
                 if (len > 0) len -= 1;
-                if (callback) |cb| @call(.auto, cb, .{ self, io, buffer[0..len], key });
+                if (callback) |cb| @call(.auto, cb, .{ self, buffer[0..len], key });
             },
             .other => |byte| {
                 if (std.ascii.isControl(byte)) continue;
@@ -497,8 +550,13 @@ fn prompt(
                 buffer[len] = byte;
                 len += 1;
 
-                if (callback) |cb| @call(.auto, cb, .{ self, io, buffer[0..len], key });
+                if (callback) |cb| @call(.auto, cb, .{ self, buffer[0..len], key });
             },
+            .arrow_up,
+            .arrow_down,
+            .arrow_left,
+            .arrow_right,
+            => if (callback) |cb| @call(.auto, cb, .{ self, buffer[0..@min(len, buffer.len)], key }),
             else => continue,
         }
 
